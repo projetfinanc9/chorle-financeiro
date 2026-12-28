@@ -18,6 +18,7 @@ from httpx import HTTPError
 from postgrest.exceptions import APIError
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
 import requests
+import consumo
 
 from laura_canais import CENTRO_QUINTA_DA_LIBERDADE, VINCULOS_EMPREENDIMENTOS
 from zenvia_boleto_pdf import link_com_nome, router as pdf_router
@@ -360,12 +361,13 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
 
 
 import bloqueios
-def telefone_sienge(cliente_id: str) -> str | None:
+def contato_sienge(cliente_id: str):
     from sienge.sienge_config import BASE_URL, json_headers
 
-    resposta = requests.get(f"{BASE_URL}/customers/{cliente_id}", headers=json_headers, timeout=10)
+    resposta = consumo.get(f"{BASE_URL}/customers/{cliente_id}", headers=json_headers, timeout=10)
     resposta.raise_for_status()
-    telefones = resposta.json().get("phones") or []
+    cadastro = resposta.json()
+    telefones = cadastro.get("phones") or []
     for telefone in sorted(telefones, key=lambda item: not item.get("main")):
         texto = str(telefone.get("number") or "").strip()
         if not re.fullmatch(r"[+0-9 ()-]+", texto):
@@ -374,8 +376,8 @@ def telefone_sienge(cliente_id: str) -> str | None:
         if len(numero) in (10, 11):
             numero = "55" + numero
         if re.fullmatch(r"55[1-9][0-9][2-9][0-9]{7,8}", numero):
-            return numero
-    return None
+            return numero, bloqueios.documento(cadastro)
+    return None, None
 
 
 def campos_modelo(modelo: Modelo, cliente: dict) -> dict[str, str]:
@@ -438,7 +440,7 @@ def preparar_boleto(destino: Destinatario, cliente: dict, dias: int, dia: str) -
     assert escolha is not None
 
     try:
-        resposta = requests.get(
+        resposta = consumo.get(
             f"{BASE_URL}/payment-slip-notification",
             headers=json_headers,
             params={"billReceivableId": escolha.titulo, "installmentId": escolha.parcela},
@@ -529,7 +531,7 @@ def validar_boletos(lote: Lote, response: Response):
 
 
 def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, modelo: Modelo, token: str, dia: str,
-                   texto_template: str | None = None, telefones: dict[str, str | None] | None = None,
+                   texto_template: str | None = None, telefones: dict | None = None,
                    criado_por=None, agendado=False):
     id_cliente = destino.id
     registro = {
@@ -551,17 +553,17 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         return resposta_cliente(id_cliente, "ignorado", "O saldo mudou no Sienge. Atualize a consulta.")
     try:
         if telefones is not None and id_cliente in telefones:
-            telefone = telefones[id_cliente]
+            telefone, documento = telefones[id_cliente]
         else:
-            telefone = telefone_sienge(id_cliente)
+            telefone, documento = contato_sienge(id_cliente)
             if telefones is not None:
-                telefones[id_cliente] = telefone
+                telefones[id_cliente] = (telefone, documento)
     except (requests.RequestException, ValueError, AttributeError):
         return resposta_cliente(id_cliente, "ignorado", "Não foi possível consultar o telefone no Sienge.")
     if not telefone:
         return resposta_cliente(id_cliente, "ignorado", "O cliente não possui telefone brasileiro válido.")
 
-    if bloqueios.restrito(id_cliente, telefone):
+    if bloqueios.restrito(id_cliente, telefone, documento):
         return resposta_cliente(id_cliente, "ignorado", "Cobrança não autorizada. Consulte o administrador.")
     link = None
     if modelo.boleto_dias is not None:
@@ -598,7 +600,7 @@ def enviar_cliente(db, lote: Lote, destino: Destinatario, cliente: dict | None, 
         return resposta_cliente(id_cliente, "ignorado", detalhe)
 
     try:
-        if bloqueios.restrito(id_cliente, telefone):
+        if bloqueios.restrito(id_cliente, telefone, documento):
             raise RespostaZenvia("Cobrança não autorizada após a reserva.", "recusado")
         mensagem_id = enviar_template(token, lote.remetente, modelo.id, telefone, campos)
         status, detalhe = "aceito", None
@@ -643,11 +645,16 @@ def banco_agendamentos():
 
 
 def enviar_lote(supabase, lote: Lote, modelo: Modelo, token: str, dia: str, progresso=None, criado_por=None, agendado=False):
+    with consumo.escopo(lote.origem):
+        return _enviar_lote(supabase, lote, modelo, token, dia, progresso, criado_por, agendado)
+
+
+def _enviar_lote(supabase, lote, modelo, token, dia, progresso, criado_por, agendado):
     clientes = consultar_clientes_do_lote(lote)
     texto_template = consultar_texto_template(token, modelo.id)
     try:
         resultados = []
-        telefones: dict[str, str | None] = {}
+        telefones = {}
         for indice, (envio, destino, identificacao) in enumerate(destinos_por_parcela(lote)):
             if progresso and indice % 5 == 0:
                 progresso()

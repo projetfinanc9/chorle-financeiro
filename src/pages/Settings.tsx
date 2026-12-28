@@ -1,3 +1,4 @@
+import ConsumoSienge from "@/components/ConsumoSienge";
 import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { mostrarLaura, useLaura } from "@/useLaura";
@@ -108,7 +109,8 @@ const Settings = () => {
           <Button variant="outline" asChild><a href="#/enterprises">Empreendimentos</a></Button>
           <Button variant="outline" asChild><a href="#/whatsapp-configs">WhatsApp</a></Button>
         </div>
-        <h2 className="text-lg font-semibold">Integração com o Sienge</h2>
+        <ConsumoSienge/>
+        <h2 className="mt-6 text-lg font-semibold">Integração com o Sienge</h2>
         <p className="text-muted-foreground">
           Configure suas credenciais do Sienge para integração com o sistema
         </p>

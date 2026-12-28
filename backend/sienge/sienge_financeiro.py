@@ -1,4 +1,5 @@
 import requests
+import consumo
 import logging
 import time
 import json
@@ -15,7 +16,7 @@ def get_cached(url):
     if url in _cache:
         return _cache[url]
     try:
-        r = requests.get(url, headers=json_headers, timeout=20)
+        r = consumo.get(url, headers=json_headers, timeout=20)
         if r.status_code == 200:
             data = r.json()
             name = data.get("name") or data.get("description") or data.get("fantasyName") or "N/A"
@@ -36,7 +37,7 @@ def get_apropriacoes_financeiras(bill_id: int):
     """
     try:
         url = f"{BASE_URL}/bills/{bill_id}/budget-categories"
-        r = requests.get(url, headers=json_headers, timeout=20)
+        r = consumo.get(url, headers=json_headers, timeout=20)
         if r.status_code == 200:
             data = r.json()
             results = data.get("results", [])
@@ -86,7 +87,7 @@ def sienge_get(endpoint, params=None, max_retries=3):
 
     for tentativa in range(1, max_retries + 1):
         try:
-            r = requests.get(url, headers=json_headers, params=params, timeout=40)
+            r = consumo.get(url, headers=json_headers, params=params, timeout=40)
             if r.status_code == 200:
                 data = r.json()
                 return data.get("results") or data

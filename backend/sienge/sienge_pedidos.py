@@ -1,4 +1,5 @@
 import requests
+import consumo
 import logging
 from typing import List, Dict, Any, Optional
 from .sienge_config import BASE_URL, json_headers, pdf_headers
@@ -7,13 +8,13 @@ logging.basicConfig(level=logging.INFO)
 
 
 def _get(url: str, headers: Dict[str, str]) -> requests.Response:
-    r = requests.get(url, headers=headers, timeout=30)
+    r = consumo.get(url, headers=headers, timeout=30)
     logging.info("%s -> %s", url, r.status_code)
     return r
 
 
 def _put(url: str, headers: Dict[str, str], body: Optional[dict] = None) -> requests.Response:
-    r = requests.put(url, headers=headers, json=body or {}, timeout=30)
+    r = consumo.put(url, headers=headers, json=body or {}, timeout=30)
     logging.info("%s -> %s | body=%s", url, r.status_code, body)
     return r
 

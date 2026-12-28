@@ -1,5 +1,6 @@
 import logging
 import requests
+import consumo
 import json
 from datetime import datetime
 from typing import List, Dict, Optional
@@ -42,7 +43,7 @@ def listar_empreendimentos_sienge(company_id: Optional[int] = None, enterprise_t
             logging.info(f"📋 Buscando empreendimentos no Sienge: {url}")
             logging.info(f"📋 Parâmetros: {params}")
             
-            r = requests.get(url, headers=json_headers, params=params, timeout=30)
+            r = consumo.get(url, headers=json_headers, params=params, timeout=30)
             logging.info(f"📋 Status: {r.status_code}")
             
             if r.status_code != 200:
@@ -86,7 +87,7 @@ def buscar_detalhes_empreendimento(enterprise_id: int) -> Optional[Dict]:
         url = f"{BASE_URL}/enterprises/{enterprise_id}"
         logging.info(f"🔍 Buscando detalhes do empreendimento {enterprise_id}")
         
-        r = requests.get(url, headers=json_headers, timeout=30)
+        r = consumo.get(url, headers=json_headers, timeout=30)
         logging.info(f"🔍 Status: {r.status_code}")
         
         if r.status_code != 200:
@@ -116,7 +117,7 @@ def buscar_agrupamentos_empreendimento(enterprise_id: int) -> Optional[Dict]:
         url = f"{BASE_URL}/enterprises/{enterprise_id}/groupings"
         logging.info(f"📦 Buscando agrupamentos do empreendimento {enterprise_id}")
         
-        r = requests.get(url, headers=json_headers, timeout=30)
+        r = consumo.get(url, headers=json_headers, timeout=30)
         logging.info(f"📦 Status: {r.status_code}")
         
         if r.status_code != 200:

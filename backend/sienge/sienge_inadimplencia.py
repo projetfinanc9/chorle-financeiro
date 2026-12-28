@@ -1,5 +1,6 @@
 """Consulta o relatório de títulos inadimplentes do Sienge."""
 
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -7,6 +8,7 @@ import logging
 import re
 
 import requests
+import consumo
 
 from .sienge_config import BASE_URL, json_headers
 
@@ -18,7 +20,7 @@ class RespostaInvalidaSienge(ValueError):
 
 
 def ler_lista(url: str, parametros: dict, chave: str) -> tuple[list[dict], dict]:
-    resposta = requests.get(url, headers=json_headers, params=parametros, timeout=(5, 45), allow_redirects=False)
+    resposta = consumo.get(url, headers=json_headers, params=parametros, timeout=(5, 45), allow_redirects=False)
     recurso = url.rsplit("/", 1)[-1]
     if resposta.status_code >= 400:
         logger.warning(
@@ -149,7 +151,8 @@ def listar_parcelas_inadimplentes(empresa: int | None = None, centro_custo: int 
             return listar_parcelas_empresa(empresa, centro_custo)
         empresas = listar_empresas()
         with ThreadPoolExecutor(max_workers=4) as executor:
-            lotes = executor.map(listar_parcelas_empresa, empresas, [centro_custo] * len(empresas))
+            futuros = [executor.submit(copy_context().run, listar_parcelas_empresa, e, centro_custo) for e in empresas]
+            lotes = (f.result() for f in futuros)
             return [parcela for lote in lotes for parcela in lote]
     except RespostaInvalidaSienge as erro:
         logger.warning("Inadimplência Sienge: %s", erro)

@@ -1,7 +1,7 @@
 import {apiFinanceiro} from "@/ambiente";
 import { apiFetch } from "@/acesso";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
-import { ChevronDown, ClipboardList, Search } from "lucide-react";
+import { Users, CircleCheck, LockKeyhole, ListFilter, RefreshCw, ChevronDown, ClipboardList, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type Parcela = { titulo: string; parcela: string; vencimento: string; saldo: string };
-type Cliente = { bloqueado: boolean; id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
+type Cliente = { situacao?:string; bloqueado: boolean; id: string; nome: string; saldo: string; parcelas: Parcela[]; versao: string };
 type Modelo = { id: string; nome: string; boleto_dias?: number | null };
 type Empreendimento = { id: number; nome: string; empresa: number; centro_custo: number; remetente: string };
 type Opcoes = {
@@ -98,14 +98,20 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     ? new Date(Date.parse(diaEnvio) + diasBoleto * 86_400_000).toISOString().slice(0, 10)
     : "";
 
+  const [situacao,setSituacao]=useState("");
+  const [hora,setHora]=useState("");
+  const situar=(c:Cliente)=>c.bloqueado?"Bloqueado":c.situacao||"Apto";
+  const apto=(c:Cliente)=>situar(c)==="Apto";
+  const grupo=(c:Cliente)=>c.bloqueado?"Bloqueado":apto(c)?"Apto":"Outros";
   const visiveis = (clientes ?? []).filter((cliente) => {
+    if(situacao && grupo(cliente)!==situacao && situar(cliente)!==situacao)return false;
     const termo = normalizar(busca.trim());
     return normalizar(cliente.nome).includes(termo) || cliente.id.includes(termo) ||
       cliente.parcelas.some(({ titulo }) => titulo.includes(termo));
   });
   const bloqueados = new Set((clientes ?? []).filter(c => c.bloqueado).map(c => c.id));
-  const elegiveis = visiveis.filter(c => !c.bloqueado);
-  const selecao = (clientes ?? []).filter(c => !c.bloqueado && selecionados.has(c.id));
+  const elegiveis = visiveis.filter(apto);
+  const selecao = (clientes ?? []).filter(c => apto(c) && selecionados.has(c.id));
   const totalSelecionado = selecao.reduce((total, cliente) => total + Number(cliente.saldo), 0);
   const todosVisiveis = elegiveis.length > 0 && elegiveis.every(({ id }) => selecionados.has(id));
   const boletosSelecionados = comBoleto ? selecao.flatMap(parcelasEscolhidasDoCliente) : [];
@@ -184,7 +190,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     setSelecionados((anteriores) => {
       const atualizados = new Set(anteriores);
       ids.forEach((id) => {
-        if (marcado && !bloqueados.has(id)) atualizados.add(id);
+        if (marcado && clientes?.some(c=>c.id===id && apto(c))) atualizados.add(id);
         else atualizados.delete(id);
       });
       return atualizados;
@@ -210,7 +216,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     await executarConsulta(filtros);
   }
 
-  async function executarConsulta(selecionada: Consulta) {
+  async function executarConsulta(selecionada: Consulta, atualizar=false) {
     const filtrosInadimplencia = new URLSearchParams();
     if (selecionada.origem === "inadimplencia") {
       if (selecionada.empresa) filtrosInadimplencia.set("empresa", String(selecionada.empresa));
@@ -247,10 +253,27 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         setErro("Não foi possível confirmar os bloqueios. Atualize a página e consulte novamente.");
         return;
       }
-      setClientes(lista);
+      if(atualizar && clientes){
+        const atuais=new Map(lista.map(c=>[c.id,c]));
+        const conferidos=clientes.map(c=>{
+          const atual=atuais.get(c.id);
+          if(!atual)return {...c,situacao:"Fora da lista"};
+          return {...atual,situacao:atual.versao!==c.versao?"Saldo alterado":c.situacao};
+        });
+        setClientes(conferidos);
+        setSelecionados(new Set(conferidos.filter(c=>apto(c)&&selecionados.has(c.id)).map(c=>c.id)));
+        setModelo(modelo);
+        setRemetente(remetente);
+        setOpcoes(opcoes);
+        setConsulta(selecionada);
+      }else setClientes(lista);
+      setSituacao("");
+      setHora(new Date().toLocaleTimeString("pt-BR"));
+      setResultados([]);
       setParcelasEscolhidas({});
       setExpandidos(new Set());
       setConsulta(selecionada);
+      if(atualizar)return;
       const catalogo = await apiFetch(`${apiUrl}/zenvia/cobranca-manual/opcoes`, { headers, cache: "no-store" });
       if (catalogo.ok) {
         const dados: Opcoes = await catalogo.json();
@@ -267,6 +290,26 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
     } finally {
       setCarregando(false);
     }
+  }
+
+  function fecharRevisao(){
+    if(enviando||validandoBoletos)return;
+    setRevisar(false);
+    if(!resultados.length||!clientes)return;
+    const novos=clientes.map(c=>{
+      const itens=resultados.filter(r=>r.id===c.id);
+      if(!itens.length)return c;
+      const total=comBoleto?parcelasEscolhidasDoCliente(c).length:1;
+      const r=itens[0];
+      const situacao=itens.length!==total||itens.some(x=>x.status!==r.status)?"Conferir parcelas":
+        r.status==="aceito"?"Aceito pela Zenvia":r.detalhe?.includes("saldo mudou")?"Saldo alterado":
+        r.detalhe?.includes("não possui telefone")?"Telefone inválido":
+        r.detalhe?.includes("Já existe")?"Já registrado hoje":
+        r.detalhe?.includes("não autorizada")?"Não autorizado":"Conferir resultado";
+      return {...c,situacao};
+    });
+    setClientes(novos);
+    setSelecionados(new Set(novos.filter(c=>apto(c)&&selecionados.has(c.id)).map(c=>c.id)));
   }
 
   function abrirRevisao() {
@@ -563,12 +606,32 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
             <CardTitle>{inadimplencia ? "Clientes com títulos inadimplentes" : "Clientes com parcelas em aberto"}</CardTitle>
           </CardHeader>
           <CardContent className={cn(inadimplencia ? "space-y-4" : "grid gap-4 px-4 pb-4 sm:px-6")}>
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+              {[
+                {label:"Consultados",key:"",Icon:Users,color:"bg-blue-100 text-blue-800"},
+                {label:"Aptos",key:"Apto",Icon:CircleCheck,color:"bg-emerald-100 text-emerald-800"},
+                {label:"Bloqueados",key:"Bloqueado",Icon:LockKeyhole,color:"bg-red-100 text-red-800"},
+                {label:"Outras exclusões",key:"Outros",Icon:ListFilter,color:"bg-amber-100 text-amber-800"},
+              ].map(({label,key,Icon,color})=><button type="button" key={key} onClick={()=>setSituacao(key)}
+                aria-pressed={situacao===key} className="flex items-center gap-3 rounded-xl border bg-card p-3 text-left hover:bg-muted aria-pressed:border-primary">
+                <span className={cn("rounded-lg p-2",color)}><Icon size={20}/></span>
+                <span><span className="block text-sm text-muted-foreground">{label}</span><strong className="text-2xl">{key?clientes.filter(c=>grupo(c)===key).length:clientes.length}</strong></span>
+              </button>)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span>Consulta às {hora} · Telefone, saldo e bloqueios são verificados no envio.</span>
+              <Button type="button" variant="outline" disabled={!consulta||carregando} onClick={()=>consulta&&executarConsulta(consulta,true)}><RefreshCw size={16}/> Reconferir no Sienge</Button>
+            </div>
             {!inadimplencia && configuracaoEnvio}
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-52 flex-1 space-y-1">
                 <Label htmlFor="buscar-cliente">Buscar por cliente, código ou título</Label>
                 <Input id="buscar-cliente" type="search" value={busca} onChange={(event) => setBusca(event.target.value)} />
               </div>
+              <select aria-label="Situação" className="h-10 rounded-md border bg-background px-3" value={situacao} onChange={e=>setSituacao(e.target.value)}>
+                <option value="">Todas as situações</option><option value="Outros">Outras exclusões</option>
+                {[...new Set(clientes.map(situar))].map(s=><option key={s}>{s}</option>)}
+              </select>
               <Button variant="outline" disabled={!elegiveis.length}
                 onClick={() => selecionar(elegiveis.map(({ id }) => id), !todosVisiveis)}>
                 {todosVisiveis ? "Desmarcar resultados" : "Selecionar todos os resultados"}
@@ -584,7 +647,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                 <TableHeader>
                   <TableRow className={cn(!inadimplencia && "bg-muted/45")}>
                     <TableHead className={cn(!inadimplencia && "w-10")}><span className={cn(!inadimplencia && "sr-only")}>Selecionar</span></TableHead>
-                    <TableHead>Cliente</TableHead>
+                    <TableHead>Cliente</TableHead><TableHead>Situação</TableHead>
                     {inadimplencia && <TableHead>Títulos</TableHead>}
                     <TableHead>Parcelas</TableHead>
                     <TableHead className={cn(!inadimplencia && "text-right")}>Saldo em aberto</TableHead>
@@ -597,13 +660,15 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                       className={cn(!inadimplencia && "data-[state=selected]:bg-primary/10")}>
                       <TableCell>
                         <Checkbox aria-label={`Selecionar ${cliente.nome}, código ${cliente.id}`}
-                          disabled={cliente.bloqueado}
+                          disabled={!apto(cliente)}
                           checked={!cliente.bloqueado && selecionados.has(cliente.id)}
                           onCheckedChange={(marcado) => selecionar([cliente.id], marcado === true)} />
                       </TableCell>
                       <TableCell className="font-medium">
                         {cliente.nome} <span className={cn("text-muted-foreground", !inadimplencia && "block text-xs")}>#{cliente.id}</span>
-                        {cliente.bloqueado && <span className="ml-2 inline-flex rounded-md bg-red-500/10 px-2 py-1 text-xs font-semibold text-red-800 dark:text-red-300">Cobrança bloqueada</span>}
+                      </TableCell>
+                      <TableCell>
+                        <span className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold",cliente.bloqueado?"bg-red-100 text-red-800":apto(cliente)?"bg-emerald-100 text-emerald-800":"bg-amber-100 text-amber-900")}>{situar(cliente)}</span>
                       </TableCell>
                       {inadimplencia && <TableCell>{[...new Set(cliente.parcelas.map(item => item.titulo))].join(", ")}</TableCell>}
                       <TableCell>
@@ -620,10 +685,10 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                           <span className="sr-only">{expandidos.has(cliente.id) ? "Ocultar parcelas de" : "Ver parcelas de"} {cliente.nome}</span>
                         </Button> : cliente.parcelas.length}
                       </TableCell>
-                      <TableCell className={cn(!inadimplencia && "whitespace-nowrap text-right font-medium tabular-nums")}>{moeda.format(Number(cliente.saldo))}</TableCell>
+                      <TableCell className={cn(!inadimplencia && "whitespace-nowrap text-right font-medium tabular-nums")}>{cliente.situacao==="Fora da lista"?"—":moeda.format(Number(cliente.saldo))}</TableCell>
                     </TableRow>
                     {!inadimplencia && expandidos.has(cliente.id) && (
-                      <TableRow><TableCell colSpan={4} className="bg-muted/30">
+                      <TableRow><TableCell colSpan={5} className="bg-muted/30">
                         <ul className="divide-y px-2 sm:px-4">
                           {cliente.parcelas.map(item => (
                             <li key={chaveParcela(item)} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 py-2 sm:grid-cols-[auto_1fr_auto_auto] sm:gap-x-6">
@@ -631,7 +696,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
                                 <input type="checkbox" className="col-start-1 row-start-1 size-4 accent-primary"
                                   aria-label={`Selecionar boleto do título ${item.titulo}, parcela ${item.parcela}`}
                                   checked={selecionados.has(cliente.id) && estaMarcada(cliente, item)}
-                                  disabled={cliente.bloqueado || (selecionados.has(cliente.id) && parcelasElegiveis(cliente).length === 1)}
+                                  disabled={!apto(cliente) || (selecionados.has(cliente.id) && parcelasElegiveis(cliente).length === 1)}
                                   onChange={event => {
                                     if (event.target.checked) selecionar([cliente.id], true);
                                     marcarParcela(cliente, item, event.target.checked);
@@ -696,7 +761,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
         </div>
       )}
 
-      <Revisao open={revisar} onOpenChange={(aberto) => { if (!enviando && !validandoBoletos) setRevisar(aberto); }}>
+      <Revisao open={revisar} onOpenChange={(aberto) => { if(!aberto)fecharRevisao(); }}>
         <PainelRevisao className={inadimplencia ? "max-h-[85vh] overflow-auto sm:max-w-xl" :
           "flex h-[100dvh] w-full flex-col gap-0 p-0 sm:max-w-xl"}>
           <CabecalhoRevisao className={cn(!inadimplencia && "shrink-0 border-b p-4 pr-10 text-left sm:p-6 sm:pr-12")}>
@@ -869,7 +934,7 @@ export default function CobrancaConfig({ inadimplencia = false }: { inadimplenci
           {!inadimplencia && (
             <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
               <Button type="button" variant="outline" disabled={enviando || validandoBoletos}
-                onClick={() => setRevisar(false)}>Voltar à seleção</Button>
+                onClick={fecharRevisao}>Voltar à seleção</Button>
               {podeConfirmar && confirmarEnvio}
             </footer>
           )}

@@ -1,4 +1,5 @@
 import requests
+import consumo
 import logging
 import re
 from .sienge_config import BASE_URL, json_headers
@@ -34,7 +35,7 @@ def buscar_cliente_por_documento(documento: str):
     if tipo == "cpf":
         url = f"{BASE_URL}/customers?cpf={doc_limpo}"
         logging.info(f"GET {url} (busca por CPF)")
-        r = requests.get(url, headers=json_headers, timeout=30)
+        r = consumo.get(url, headers=json_headers, timeout=30)
         logging.info(f"{url} -> {r.status_code}")
         logging.info(f"Resposta: {r.text[:500]}")
         
@@ -50,7 +51,7 @@ def buscar_cliente_por_documento(documento: str):
         # Tenta campo 'cnpj'
         url = f"{BASE_URL}/customers?cnpj={doc_limpo}"
         logging.info(f"GET {url} (busca por CNPJ - campo cnpj)")
-        r = requests.get(url, headers=json_headers, timeout=30)
+        r = consumo.get(url, headers=json_headers, timeout=30)
         logging.info(f"{url} -> {r.status_code}")
         logging.info(f"Resposta: {r.text[:500]}")
         
@@ -64,7 +65,7 @@ def buscar_cliente_por_documento(documento: str):
         # Tenta campo 'federalTaxId'
         url = f"{BASE_URL}/customers?federalTaxId={doc_limpo}"
         logging.info(f"GET {url} (busca por CNPJ - campo federalTaxId)")
-        r = requests.get(url, headers=json_headers, timeout=30)
+        r = consumo.get(url, headers=json_headers, timeout=30)
         logging.info(f"{url} -> {r.status_code}")
         logging.info(f"Resposta: {r.text[:500]}")
         
@@ -78,7 +79,7 @@ def buscar_cliente_por_documento(documento: str):
     # Se não encontrou pelo tipo específico, tenta buscar genérico e filtrar
     url = f"{BASE_URL}/customers"
     logging.info(f"GET {url} (busca genérica de todos clientes)")
-    r = requests.get(url, headers=json_headers, timeout=30)
+    r = consumo.get(url, headers=json_headers, timeout=30)
     logging.info(f"{url} -> {r.status_code}")
     
     if r.status_code == 200:
@@ -119,7 +120,7 @@ def buscar_cliente_por_cpf(cpf: str):
 def listar_boletos_por_cliente(cliente_id: int):
     """Lista boletos/títulos vinculados a um cliente."""
     url = f"{BASE_URL}/accounts-receivable/receivable-bills?customerId={cliente_id}"
-    r = requests.get(url, headers=json_headers, timeout=30)
+    r = consumo.get(url, headers=json_headers, timeout=30)
     logging.info(f"GET {url} -> {r.status_code}")
     if r.status_code != 200:
         return []
@@ -131,7 +132,7 @@ def listar_parcelas(titulo_id: int):
     if not titulo_id:
         return []
     url = f"{BASE_URL}/accounts-receivable/receivable-bills/{titulo_id}/installments"
-    r = requests.get(url, headers=json_headers, timeout=30)
+    r = consumo.get(url, headers=json_headers, timeout=30)
     logging.info(f"GET {url} -> {r.status_code}")
     if r.status_code != 200:
         return []
@@ -147,7 +148,7 @@ def boleto_existe(titulo_id: int, parcela_id: int) -> bool:
     params = {"billReceivableId": titulo_id, "installmentId": parcela_id}
 
     try:
-        r = requests.get(url, headers=json_headers, params=params, timeout=20)
+        r = consumo.get(url, headers=json_headers, params=params, timeout=20)
         logging.info(f"🔎 Verificando boleto: {params} -> {r.status_code}")
         logging.info(f"Resposta: {r.text[:400]}")
 
@@ -280,7 +281,7 @@ def gerar_link_boleto(titulo_id: int, parcela_id: int) -> str:
     
     for tentativa in range(1, max_retries + 1):
         logging.info(f"GET {url} -> params={params} (tentativa {tentativa}/{max_retries})")
-        r = requests.get(url, headers=json_headers, params=params, timeout=30)
+        r = consumo.get(url, headers=json_headers, params=params, timeout=30)
         logging.info(f"{url} -> {r.status_code}")
         logging.info(f"Resposta: {r.text[:400]}")
 
