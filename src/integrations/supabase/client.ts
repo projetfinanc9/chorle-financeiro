@@ -32,12 +32,15 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
+// Links solicitados pelo servidor chegam como sessão no fragmento da URL.
+const retorno = new URLSearchParams(location.hash.slice(1));
+export const linkDaEquipe = retorno.has("access_token") && retorno.has("refresh_token");
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   global: {
     fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
   },
   auth: {
-    flowType: "pkce",
+    flowType: linkDaEquipe ? "implicit" : "pkce",
     storage: localStorage,
     persistSession: true,
     autoRefreshToken: true,

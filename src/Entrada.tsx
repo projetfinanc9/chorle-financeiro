@@ -1,11 +1,13 @@
 import {useEffect,useState,type ReactNode} from "react";
 import {Mail,ArrowRight} from "lucide-react";
-import {supabase} from "@/integrations/supabase/client";
+import {MinhaSenha} from "@/components/MinhaSenha";
+import {supabase,linkDaEquipe} from "@/integrations/supabase/client";
 import {Contexto,base,apiFetch,sair,type Perfil} from "./acesso";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 
 export default function Entrada({children}:{children:ReactNode}){
+  const [definirSenha,setDefinirSenha]=useState(linkDaEquipe);
   const [perfil,setPerfil]=useState<Perfil>();
   const [link,setLink]=useState(false);
   const [email,setEmail]=useState("");
@@ -33,7 +35,7 @@ export default function Entrada({children}:{children:ReactNode}){
     });
     return ()=>data.subscription.unsubscribe();
   },[]);
-  if(perfil) return <Contexto.Provider value={perfil}>{children}</Contexto.Provider>;
+  if(perfil) return <Contexto.Provider value={perfil}>{children}{definirSenha&&<MinhaSenha fechar={()=>setDefinirSenha(false)}/>}</Contexto.Provider>;
   return <main className="grid min-h-screen place-items-center bg-background p-5">
     <form className="w-full max-w-md space-y-5 rounded-2xl border-t-4 border-primary bg-card p-8 shadow-xl" onSubmit={async e=>{
       e.preventDefault();
@@ -65,7 +67,7 @@ export default function Entrada({children}:{children:ReactNode}){
         <Button type="button" variant="link" className="w-full" disabled={busy} onClick={()=>{setLink(!link);setAviso("")}}>
           {link?"Voltar para e-mail e senha":"Primeiro acesso ou esqueci a senha"}
         </Button></>}
-      <p role="status" className="text-sm text-muted-foreground">{aviso || (logado?"Verificando permissões…":link?"Entre pelo link recebido neste navegador. Depois, abra Minha senha no menu lateral.":"Use o e-mail cadastrado pela sua equipe.")}</p>
+      <p role="status" className="text-sm text-muted-foreground">{aviso || (logado?"Verificando permissões…":link?"Entre pelo link recebido neste navegador. Depois, abra Minha senha no menu do perfil.":"Use o e-mail cadastrado pela sua equipe.")}</p>
       {logado && !busy && <Button type="button" onClick={sair}>Trocar de conta</Button>}
     </form>
   </main>
