@@ -33,7 +33,7 @@ class MultiplosBoletosTest(unittest.TestCase):
         db.table().select().eq().eq().execute().data = []
         with patch.object(envios, "consultar_clientes_do_lote", return_value={"481": self.cliente}), \
              patch.object(envios, "consultar_texto_template", return_value=None), \
-             patch.object(envios, "contato_sienge", return_value=("5591999999999","00000000000")), \
+             patch.object(envios, "telefone_sienge", return_value="5591999999999"), \
              patch.object(envios, "preparar_boleto") as pdf, \
              patch.object(envios, "enviar_template") as enviar, \
              patch("bloqueios.restrito", return_value=True):
@@ -51,7 +51,7 @@ class MultiplosBoletosTest(unittest.TestCase):
         db.table().select().eq().eq().execute().data = []
         with patch.object(envios, "consultar_clientes_do_lote", return_value={"481": self.cliente}), \
              patch.object(envios, "consultar_texto_template", return_value=None), \
-             patch.object(envios, "contato_sienge", return_value=("5591999999999","00000000000")), \
+             patch.object(envios, "telefone_sienge", return_value="5591999999999"), \
              patch.object(envios, "preparar_boleto", return_value=(self.parcelas[0],"https://example.test/test.pdf")), \
              patch.object(envios, "enviar_template") as enviar, \
              patch("bloqueios.restrito", side_effect=[False,True,True]):
@@ -70,7 +70,7 @@ class MultiplosBoletosTest(unittest.TestCase):
 
         with patch.object(envios, "consultar_clientes_do_lote", return_value={"481": self.cliente}) as consultar, \
              patch.object(envios, "consultar_texto_template", return_value=None), \
-             patch.object(envios, "contato_sienge", return_value=("5591999999999","00000000000")) as telefone, \
+             patch.object(envios, "telefone_sienge", return_value="5591999999999") as telefone, \
              patch.object(envios, "preparar_boleto", side_effect=pdf), \
              patch.object(envios, "enviar_template", side_effect=["msg-1", "msg-2"]) as enviar:
             resultados = envios.enviar_lote(db, self.lote, self.modelo, "token", "2026-12-02")["resultados"]

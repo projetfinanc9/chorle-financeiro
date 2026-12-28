@@ -2,7 +2,6 @@ import logging
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 import requests
-import consumo
 import re
 import json
 from pathlib import Path
@@ -110,7 +109,7 @@ def listar_boletos_por_cliente(cliente_id: int, usar_cache: bool = True):
     
     # Buscar da API
     url = f"{BASE_URL}/accounts-receivable/receivable-bills?customerId={cliente_id}"
-    r = consumo.get(url, headers=json_headers, timeout=30)
+    r = requests.get(url, headers=json_headers, timeout=30)
     if r.status_code != 200:
         logging.warning(f"⚠️ Erro ao buscar boletos do cliente {cliente_id}: {r.status_code}")
         return []
@@ -142,7 +141,7 @@ def listar_parcelas(titulo_id: int, usar_cache: bool = True):
     
     # Buscar da API
     url = f"{BASE_URL}/accounts-receivable/receivable-bills/{titulo_id}/installments"
-    r = consumo.get(url, headers=json_headers, timeout=30)
+    r = requests.get(url, headers=json_headers, timeout=30)
     if r.status_code != 200:
         return []
     results = r.json().get("results") or []
@@ -175,7 +174,7 @@ def tem_boleto_apto(titulo_id: int, installment_id: int) -> tuple[bool, str | No
     max_retries = 3
     
     for tentativa in range(1, max_retries + 1):
-        r = consumo.get(url, headers=json_headers, params=params, timeout=30)
+        r = requests.get(url, headers=json_headers, params=params, timeout=30)
         
         if r.status_code == 200:
             results = r.json().get("results", [])
@@ -259,7 +258,7 @@ def listar_parcelas_por_periodo_bulk(
     logging.warning(f"🔍 Buscando parcelas via Bulk-data: {data_inicio} a {data_fim}")
     logging.warning(f"🔗 URL: {url}")
     logging.warning(f"📋 Params: {params}")
-    r = consumo.get(url, headers=json_headers, params=params, timeout=60)
+    r = requests.get(url, headers=json_headers, params=params, timeout=60)
     
     if somente_consulta:
         r.raise_for_status()
@@ -297,7 +296,7 @@ def obter_dados_boleto_api(titulo_id: int, parcela_id: int) -> Dict:
     params = {"billReceivableId": titulo_id}
 
     try:
-        r = consumo.get(url, headers=json_headers, params=params, timeout=30)
+        r = requests.get(url, headers=json_headers, params=params, timeout=30)
         if r.status_code == 200:
             data = r.json()
             parcelas = data.get("results", [])
@@ -314,7 +313,7 @@ def obter_dados_boleto_api(titulo_id: int, parcela_id: int) -> Dict:
                     if cliente_id:
                         try:
                             url_cliente = f"{BASE_URL}/customers/{cliente_id}"
-                            r_cliente = consumo.get(url_cliente, headers=json_headers, timeout=30)
+                            r_cliente = requests.get(url_cliente, headers=json_headers, timeout=30)
                             if r_cliente.status_code == 200:
                                 cliente_data = r_cliente.json()
                                 cliente_telefone = cliente_data.get("mobilePhone", cliente_data.get("phone", ""))
@@ -346,7 +345,7 @@ def boleto_existe(titulo_id: int, parcela_id: int) -> bool:
     url = f"{BASE_URL}/payment-slip-notification"
     params = {"billReceivableId": titulo_id, "installmentId": parcela_id}
     try:
-        r = consumo.get(url, headers=json_headers, params=params, timeout=20)
+        r = requests.get(url, headers=json_headers, params=params, timeout=20)
         if r.status_code == 200:
             data = r.json()
             results = data.get("results") or []
@@ -361,7 +360,7 @@ def gerar_link_boleto(titulo_id: int, parcela_id: int) -> str:
     """Gera link da segunda via do boleto."""
     url = f"{BASE_URL}/payment-slip-notification"
     params = {"billReceivableId": titulo_id, "installmentId": parcela_id}
-    r = consumo.get(url, headers=json_headers, params=params, timeout=30)
+    r = requests.get(url, headers=json_headers, params=params, timeout=30)
     if r.status_code == 200:
         try:
             data = r.json()
@@ -394,7 +393,7 @@ def baixar_pdf_boleto(titulo_id: int, parcela_id: int, pdf_url: str = None) -> b
     
     try:
         logging.warning(f"📥 Baixando PDF do boleto {titulo_id}/{parcela_id}")
-        pdf_response = consumo.get(pdf_url, timeout=30)
+        pdf_response = requests.get(pdf_url, timeout=30)
         if pdf_response.status_code == 200:
             logging.warning(f"✅ PDF baixado com sucesso ({len(pdf_response.content)} bytes)")
             return pdf_response.content
@@ -512,7 +511,7 @@ def verificar_boletos_vencendo() -> List[Dict]:
     if not cache_clientes:
         logging.warning("📊 Cache de clientes não existe, buscando da API...")
         url = f"{BASE_URL}/customers"
-        r = consumo.get(url, headers=json_headers, timeout=30)
+        r = requests.get(url, headers=json_headers, timeout=30)
         if r.status_code == 200:
             cache_clientes = r.json().get("results", [])
             salvar_cache("lista_clientes", cache_clientes)
@@ -584,7 +583,7 @@ def verificar_boletos_vencendo() -> List[Dict]:
                 # Buscar cliente diretamente da API do Sienge
                 try:
                     url_cliente = f"{BASE_URL}/customers/{cliente_id}"
-                    r_cliente = consumo.get(url_cliente, headers=json_headers, timeout=30)
+                    r_cliente = requests.get(url_cliente, headers=json_headers, timeout=30)
                     if r_cliente.status_code == 200:
                         cliente_data = r_cliente.json()
                         phones = cliente_data.get("phones", [])

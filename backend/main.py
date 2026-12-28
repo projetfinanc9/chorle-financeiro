@@ -16,8 +16,7 @@ if sys.platform == 'win32':
     sys.stdout = io_module.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io_module.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 import pandas as pd
-import requests
-import consumo  # <-- para chamar a API do WhatsApp Cloud
+import requests  # <-- para chamar a API do WhatsApp Cloud
 
 # Webhook do WhatsApp: descarta eventos já processados.
 processed_messages = set()
@@ -50,7 +49,6 @@ import bloqueios
 from controle_assistentes import router as assistentes_router
 app.include_router(assistentes_router)
 app.include_router(bloqueios.router)
-app.include_router(consumo.router)
 app.include_router(equipe_router)
 # A sessão validada substitui apenas a chave de leitura. A chave de envio é independente.
 app.dependency_overrides[autorizar_previa] = proteger
@@ -723,7 +721,7 @@ async def atualizar_cliente_sienge(request: Request, cliente_id: str = None, cli
             return {"status": "error", "message": "cliente_id ou cliente_nome é obrigatório"}
 
         logging.warning(f"📡 URL: {url}")
-        r = consumo.get(url, headers=json_headers, timeout=30)
+        r = requests.get(url, headers=json_headers, timeout=30)
         logging.warning(f"📡 Status code: {r.status_code}")
 
         if r.status_code == 200:
@@ -740,7 +738,7 @@ async def atualizar_cliente_sienge(request: Request, cliente_id: str = None, cli
                 if cliente_nome and cliente_data.get("id"):
                     logging.warning(f"📡 Buscando novamente dados do cliente por ID {cliente_data['id']} para garantir dados atualizados...")
                     url_id = f"{BASE_URL}/customers/{cliente_data['id']}"
-                    r_id = consumo.get(url_id, headers=json_headers, timeout=30)
+                    r_id = requests.get(url_id, headers=json_headers, timeout=30)
                     if r_id.status_code == 200:
                         cliente_data = r_id.json()
                         logging.warning(f"✅ Dados do cliente atualizados por ID: {cliente_data}")
@@ -842,7 +840,7 @@ async def atualizar_todos_clientes_sienge():
             try:
                 logging.warning(f"📡 Buscando dados do cliente {cliente_id} no Sienge...")
                 url = f"{BASE_URL}/customers/{cliente_id}"
-                r = consumo.get(url, headers=json_headers, timeout=30)
+                r = requests.get(url, headers=json_headers, timeout=30)
 
                 if r.status_code == 200:
                     cliente_data = r.json()
@@ -930,7 +928,7 @@ async def atualizar_telefone_cliente(request: Request):
 
             # Buscar dados atuais do cliente para manter outros telefones
             cliente_url = f"{BASE_URL}/customers/{cliente_id}"
-            r = consumo.get(cliente_url, headers=json_headers, timeout=30)
+            r = requests.get(cliente_url, headers=json_headers, timeout=30)
 
             if r.status_code == 200:
                 cliente_data = r.json()
@@ -956,7 +954,7 @@ async def atualizar_telefone_cliente(request: Request):
 
                 # Atualizar telefones no Sienge
                 phones_url = f"{BASE_URL}/customers/{cliente_id}/phones"
-                r_update = consumo.put(phones_url, json=phones_payload, headers=json_headers, timeout=30)
+                r_update = requests.put(phones_url, json=phones_payload, headers=json_headers, timeout=30)
 
                 if r_update.status_code == 204:
                     logging.warning(f"✅ Telefone atualizado no Sienge")
@@ -2444,7 +2442,7 @@ def test_sienge_connection(config: SiengeConfig):
         }
         
         # Testar conexão buscando clientes
-        response = consumo.get(f"{BASE_URL}/customers", headers=headers, timeout=10)
+        response = requests.get(f"{BASE_URL}/customers", headers=headers, timeout=10)
         
         if response.status_code == 200:
             return {"success": True, "message": "Conexão estabelecida com sucesso"}

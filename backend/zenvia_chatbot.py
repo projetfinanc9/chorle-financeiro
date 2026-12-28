@@ -35,7 +35,6 @@ from urllib.parse import urlsplit
 from httpx import HTTPError
 from postgrest.exceptions import APIError
 import requests
-import consumo
 from laura_piloto import conversar
 import bloqueios
 from controle_assistentes import NUMEROS, autorizado, vinculo
@@ -120,7 +119,7 @@ def digest(*campos: str) -> str:
 def obter_sienge(caminho: str, parametros: dict | None = None) -> dict:
     from sienge.sienge_config import BASE_URL, json_headers
 
-    resposta = consumo.get(f"{BASE_URL}/{caminho}", params=parametros, headers=json_headers,
+    resposta = requests.get(f"{BASE_URL}/{caminho}", params=parametros, headers=json_headers,
                             timeout=10, allow_redirects=False)
     if resposta.status_code != 200:
         recurso = caminho if caminho in ("customers", "customer-financial-statements",

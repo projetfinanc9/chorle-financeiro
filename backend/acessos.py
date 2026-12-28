@@ -1,11 +1,14 @@
 """Autorização por área para as rotas do painel."""
 import os
 from uuid import UUID
-from typing import Literal
+import base64
+import json
+import secrets
+import time
 import re
 import requests
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, SecretStr, Field
 
 router = APIRouter()
 BASE = "/zenvia/cobranca-manual"
@@ -32,6 +35,8 @@ def supa(path, method="GET", token=None, append_only=False, devolver=False, **kw
             raise HTTPException(429, "Limite de solicitações atingido. Aguarde antes de tentar novamente.")
         if token and r.status_code in (401, 403):
             raise HTTPException(401, "Sessão inválida.")
+        if method == "PUT" and path == "/auth/v1/user" and r.status_code in (400, 422):
+            raise HTTPException(422, "Escolha uma senha forte e diferente da atual.")
         if path == "/rest/v1/laca_assistentes_log" and not 200 <= r.status_code < 300:
             raise HTTPException(503, "Falha no histórico das assistentes. Atualize o painel.")
         if path == "/auth/v1/admin/users" and r.status_code in (422, 400):
@@ -79,6 +84,29 @@ def proteger(request: Request):
     if not rows or rows[0]["email"].lower() != user["email"].lower() or not rows[0]["permissoes"]:
         raise HTTPException(403, "Solicite acesso ao administrador.")
     perfil = request.state.perfil = rows[0]
+    meta = user.get("app_metadata") or {}
+    if meta.get("laca_emissao"):
+        # O mesmo token já foi validado por /auth/v1/user. Não aceitar sessões
+        # anteriores à redefinição, mesmo quando o token é renovado.
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1]+"==="))
+            valido = claims["sub"] == user["id"] and any(
+                m["method"] == "password" and m["timestamp"] >= meta["laca_emissao"]
+                for m in claims.get("amr", []))
+        except (IndexError, KeyError, ValueError, TypeError, AttributeError):
+            valido = False
+        if not valido:
+            raise HTTPException(401, "Entre novamente com e-mail e senha.")
+    if meta.get("laca_provisoria"):
+        if time.time() >= meta["laca_emissao"] + 86400:
+            raise HTTPException(403, "Senha provisória expirada. Solicite outra ao administrador.")
+        if path not in ("/equipe/eu", "/equipe/primeira-senha"):
+            raise HTTPException(403, "Defina sua senha pessoal antes de continuar.")
+        request.state.perfil = dict(perfil, permissoes=[], trocar_senha=True)
+        request.state.versao = meta["laca_provisoria"]
+        return
+    if path == "/equipe/primeira-senha":
+        raise HTTPException(409, "A senha já foi definida.")
     permissoes = set(perfil["permissoes"])
     if path != "/equipe/eu" and "admin" not in permissoes and not permissoes.intersection(
         areas(path, request.query_params.get("status"))
@@ -113,6 +141,11 @@ def equipe():
             for usuario in usuarios:
                 perfil = pendentes.pop(usuario["id"], None)
                 if perfil and perfil["email"].lower() == usuario.get("email", "").lower():
+                    meta = usuario.get("app_metadata") or {}
+                    if meta.get("laca_nome"):
+                        perfil["nome"] = meta["laca_nome"]
+                    if meta.get("laca_provisoria"):
+                        perfil["trocar_senha"] = True
                     perfil["ultimo_login"] = usuario.get("last_sign_in_at")
             if len(usuarios) < 100:
                 break
@@ -123,23 +156,43 @@ def equipe():
     return rows
 
 
-def enviar_link(email, tipo):
-    recuperacao = tipo == "senha"
-    corpo = {"email": email}
-    if not recuperacao:
-        corpo["create_user"] = False
-    supa("/auth/v1/recover" if recuperacao else "/auth/v1/otp", "POST", json=corpo,
-         params={"redirect_to": os.getenv("LACA_URL_LOGIN") or "https://chorle-financeiro.vercel.app/"})
-    return {"aviso": "Solicitação aceita. Confira a caixa de entrada e o spam de " + email + "."}
+def gerar(email, response, identificador=None, nome=""):
+    response.headers["Cache-Control"] = "no-store"
+    caracteres = list(secrets.token_urlsafe(18))
+    caracteres.extend(secrets.choice(grupo) for grupo in ("abcdefghjkmnpqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "!@#$%"))
+    secrets.SystemRandom().shuffle(caracteres)
+    senha = "".join(caracteres)
+    dados = {"password": senha, "email_confirm": True,
+             "app_metadata": {"laca_provisoria": secrets.token_hex(16), "laca_emissao": int(time.time())}}
+    if nome:
+        dados["app_metadata"]["laca_nome"] = nome
+    if identificador:
+        destino = AUTH + "/" + str(identificador)
+        if supa(destino).get("email", "").lower() != email.lower():
+            raise HTTPException(409, "E-mail divergente. Atualize o cadastro.")
+        usuario = supa(destino, "PUT", json=dados)
+    else:
+        usuario = supa(AUTH, "POST", json={**dados, "email":email})
+    return usuario["id"], {"email":email, "provisoria":senha, "aviso":"Senha provisória gerada."}
 
 
-def convidar(email):
-    try:
-        return enviar_link(email, "convite")
-    except HTTPException as erro:
-        detalhe = erro.detail if erro.status_code == 429 else "Confira o serviço de e-mail do Supabase."
-        return {"aviso": "Cadastro salvo. Envio do convite não confirmado. " + detalhe +
-                " Use Reenviar convite para tentar novamente."}
+class NovaSenha(BaseModel):
+    senha: SecretStr
+
+
+@router.post("/equipe/primeira-senha")
+def primeira_senha(dados: NovaSenha, request: Request):
+    senha = dados.senha.get_secret_value()
+    if not 12 <= len(senha) <= 72 or len(senha.encode()) > 72 or not senha.strip():
+        raise HTTPException(422, "Use pelo menos 12 caracteres e no máximo 72 bytes.")
+    token = request.headers["authorization"].split(" ",1)[1]
+    # A API do próprio usuário aplica a política do Auth e rejeita a senha atual.
+    usuario = supa("/auth/v1/user", "PUT", token=token, json={"password":senha})
+    if (usuario.get("app_metadata") or {}).get("laca_provisoria") != request.state.versao:
+        raise HTTPException(409, "O acesso mudou. Fale com o administrador.")
+    supa(AUTH + "/" + request.state.perfil["id"], "PUT",
+         json={"app_metadata":{"laca_provisoria":None, "laca_emissao":int(time.time())+1}})
+    return {"ok":True}
 
 
 def obter_perfil(identificador, request):
@@ -151,17 +204,12 @@ def obter_perfil(identificador, request):
     return rows[0]
 
 
-@router.post("/equipe/{identificador}/link")
-def link(identificador: UUID, tipo: Literal["convite", "senha"], request: Request):
+@router.post("/equipe/{identificador}/provisoria")
+def redefinir(identificador: UUID, request: Request, response: Response):
     perfil = obter_perfil(identificador, request)
     if not perfil["permissoes"]:
         raise HTTPException(409, "O acesso está suspenso.")
-    usuario = supa(AUTH + "/" + str(identificador))
-    if usuario.get("email", "").lower() != perfil["email"].lower():
-        raise HTTPException(409, "O e-mail de autenticação diverge do cadastro.")
-    if bool(usuario.get("last_sign_in_at")) != (tipo == "senha"):
-        raise HTTPException(409, "O estado da conta mudou. Atualize a lista.")
-    return enviar_link(perfil["email"], tipo)
+    return gerar(perfil["email"], response, identificador)[1]
 
 
 class Endereco(BaseModel):
@@ -169,30 +217,32 @@ class Endereco(BaseModel):
 
 
 @router.post("/equipe/{identificador}/email")
-def trocar_email(identificador: UUID, dados: Endereco, request: Request):
+def trocar_email(identificador: UUID, dados: Endereco, request: Request, response: Response):
     perfil = obter_perfil(identificador, request)
     email = validar_email(dados.email)
     if supa(EQUIPE, params={"email": "eq." + email}):
         raise HTTPException(409, "Este e-mail já pertence à equipe.")
     # Uma nova identidade evita transferir senhas e sessões da conta anterior.
-    novo = supa(AUTH, "POST", json={"email": email})
+    anterior = supa(AUTH + "/" + str(identificador))
+    novo, resultado = gerar(email, response, nome=(anterior.get("app_metadata") or {}).get("laca_nome",""))
     alterados = supa(EQUIPE, "PATCH", devolver=True,
                      params={"id": "eq." + str(identificador), "email": "eq." + perfil["email"]},
-                     json={"id": novo["id"], "email": email})
+                     json={"id": novo, "email": email})
     if not alterados:
         raise HTTPException(409, "Cadastro alterado por outro administrador. Atualize a lista.")
     if not alterados[0]["permissoes"]:
         return {"aviso": "E-mail atualizado. O acesso continua suspenso."}
-    return convidar(email)
+    return resultado
 
 
 class Cadastro(Endereco):
+    nome: str = Field(default="", max_length=100)
     permissoes: list[str]
     id: UUID | None = None
 
 
 @router.post("/equipe")
-def salvar(dados: Cadastro, request: Request):
+def salvar(dados: Cadastro, request: Request, response: Response):
     email = validar_email(dados.email)
     if email == request.state.perfil["email"].lower() or set(dados.permissoes) - AREAS:
         raise HTTPException(403, "Não é possível alterar esse acesso.")
@@ -202,16 +252,19 @@ def salvar(dados: Cadastro, request: Request):
         anterior = rows[0]
         if "id" in dados.model_fields_set and str(dados.id) != anterior["id"]:
             raise HTTPException(409, "Atualize a lista antes de editar.")
+        reativar = bool(permissoes and not anterior["permissoes"])
+        if reativar:
+            _, resultado = gerar(email, response, anterior["id"])
         if not supa(EQUIPE, "PATCH", devolver=True, params={"id": "eq." + anterior["id"]},
                     json={"permissoes": permissoes}):
             raise HTTPException(409, "Atualize a equipe.")
-        if permissoes and not anterior["permissoes"]:
-            return convidar(email)
+        if reativar:
+            return resultado
         return {"aviso": "Permissões atualizadas." if permissoes else "Acesso suspenso."}
     if dados.id:
         raise HTTPException(409, "O cadastro mudou. Atualize a equipe.")
     if not permissoes:
         raise HTTPException(422, "Escolha ao menos uma área.")
-    user = supa(AUTH, "POST", json={"email": email})
-    supa(EQUIPE, "POST", append_only=True, json={"id": user["id"], "email": email, "permissoes": permissoes})
-    return convidar(email)
+    identificador, resultado = gerar(email, response, nome=dados.nome.strip())
+    supa(EQUIPE, "POST", append_only=True, json={"id": identificador, "email": email, "permissoes": permissoes})
+    return resultado
