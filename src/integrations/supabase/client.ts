@@ -35,6 +35,11 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
 // Links solicitados pelo servidor chegam como sessão no fragmento da URL.
 const retorno = new URLSearchParams(location.hash.slice(1));
 export const linkDaEquipe = retorno.has("access_token") && retorno.has("refresh_token");
+// O Supabase remove o código da URL depois de validar o link no navegador.
+const codigoDeAcesso = new URLSearchParams(location.search).has("code");
+export const retornoDeSenha = () => linkDaEquipe ||
+  (codigoDeAcesso && !new URLSearchParams(location.search).has("code"));
+export const erroDeLink = retorno.has("error") || new URLSearchParams(location.search).has("error");
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   global: {
     fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),

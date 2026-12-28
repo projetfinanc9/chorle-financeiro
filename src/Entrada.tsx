@@ -1,13 +1,13 @@
 import {useEffect,useState,type ReactNode} from "react";
 import {Mail,ArrowRight} from "lucide-react";
 import {MinhaSenha} from "@/components/MinhaSenha";
-import {supabase,linkDaEquipe} from "@/integrations/supabase/client";
+import {supabase,retornoDeSenha,erroDeLink} from "@/integrations/supabase/client";
 import {Contexto,base,apiFetch,sair,type Perfil} from "./acesso";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 
 export default function Entrada({children}:{children:ReactNode}){
-  const [definirSenha,setDefinirSenha]=useState(linkDaEquipe);
+  const [definirSenha,setDefinirSenha]=useState(false);
   const [perfil,setPerfil]=useState<Perfil>();
   const [link,setLink]=useState(false);
   const [email,setEmail]=useState("");
@@ -19,7 +19,12 @@ export default function Entrada({children}:{children:ReactNode}){
     async function carregar(){
       try{
         const {data:{session}}=await supabase.auth.getSession();
-        if(!session) return;
+        if(!session) {
+          if(erroDeLink || retornoDeSenha() || new URLSearchParams(location.search).has("code"))
+            setAviso("Não foi possível validar o link. Abra o e-mail mais recente no navegador onde solicitou o acesso.");
+          return;
+        }
+        setDefinirSenha(retornoDeSenha());
         id=session.user.id;
         setLogado(true);
         const res=await apiFetch(base+"/equipe/eu");
@@ -52,7 +57,8 @@ export default function Entrada({children}:{children:ReactNode}){
           return;
         }
         const {error}=await supabase.auth.signInWithOtp({email:email.trim().toLowerCase(),options:{shouldCreateUser:false,emailRedirectTo:location.origin+location.pathname}});
-        setAviso(error?"Confira seu cadastro ou aguarde antes de tentar novamente.":"Abra o link recebido por e-mail neste navegador para entrar.");
+        if(!error) setLink(false);
+        setAviso(error?"Confira seu cadastro ou aguarde antes de tentar novamente.":"Abra o link do e-mail mais recente neste navegador para criar sua senha. Não precisa solicitar outro link.");
       }catch{setAviso("Não foi possível conectar. Tente novamente.")}
       finally{setBusy(false)}
     }}>
@@ -63,11 +69,11 @@ export default function Entrada({children}:{children:ReactNode}){
         {!link && <label className="block text-sm font-medium">Senha
           <Input className="mt-2" name="senha" type="password" autoComplete="current-password" required/>
         </label>}
-        <Button className="w-full" disabled={busy}>{busy?"Aguarde…":link?"Receber link de acesso":"Entrar"}<ArrowRight className="ml-2 size-4"/></Button>
+        <Button className="w-full" disabled={busy}>{busy?"Aguarde…":link?"Enviar link para definir senha":"Entrar"}<ArrowRight className="ml-2 size-4"/></Button>
         <Button type="button" variant="link" className="w-full" disabled={busy} onClick={()=>{setLink(!link);setAviso("")}}>
           {link?"Voltar para e-mail e senha":"Primeiro acesso ou esqueci a senha"}
         </Button></>}
-      <p role="status" className="text-sm text-muted-foreground">{aviso || (logado?"Verificando permissões…":link?"Entre pelo link recebido neste navegador. Depois, abra Minha senha no menu do perfil.":"Use o e-mail cadastrado pela sua equipe.")}</p>
+      <p role="status" className="text-sm text-muted-foreground">{aviso || (logado?"Verificando permissões…":link?"Já recebeu o convite? Abra o link do e-mail para criar sua senha. Só solicite outro se precisar.":"Use o e-mail cadastrado pela sua equipe.")}</p>
       {logado && !busy && <Button type="button" onClick={sair}>Trocar de conta</Button>}
     </form>
   </main>
