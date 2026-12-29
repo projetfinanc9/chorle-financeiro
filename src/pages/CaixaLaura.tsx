@@ -13,11 +13,13 @@ const estados = {
   aguardando: "Aguardando atendente",
   em_atendimento: "Em atendimento",
   resolvida: "Resolvidas pelas assistentes",
+  inativa: "Encerradas por inatividade",
   laura: "Com a assistente",
   encerrada: "Encerradas pela equipe",
 } as const;
 type Status = keyof typeof estados;
 type Conversa = {
+  aviso_final?: string;
   assistente?: string;
   empreendimento_nome?: string;
   id: string;
@@ -144,6 +146,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
 
   async function agir(tipo: "atribuir" | "responder" | "encerrar" | "anexo", valor = "") {
     if (!atual || ocupado) return;
+    if (tipo === "encerrar" && !previa && !window.confirm(`Encerrar o atendimento de ${atual.telefone}? Se o aviso estiver habilitado e o WhatsApp permitir, o cliente receberá uma despedida.`)) return;
     if (tipo === "anexo") {
       if (!anexo) return;
       valor = anexo.name.slice(0,-4).replace(/[^a-zA-Z0-9À-ÿ ._()-]/g, "_").slice(0,116).trim() || "documento";
@@ -173,7 +176,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
     try {
       const dados = tipo === "anexo" && anexo
         ? { tipo, valor, pdf: await lerPdf(anexo), chamado_id: atual.chamado_id, revisao: atual.revisao }
-        : { tipo, valor };
+        : { tipo, valor, chamado_id: atual.chamado_id, revisao: atual.revisao };
       const conversa: Conversa = await requisitar(`/${atual.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -247,7 +250,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
               void carregar(status, 1);
             }
           }}>
-          {Object.entries(estados).filter(([id])=>modo==="piloto" || (modo==="bot"?id==="resolvida":["aguardando","em_atendimento","encerrada"].includes(id))).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {Object.entries(estados).filter(([id])=>modo==="piloto" || (modo==="bot"?["resolvida","inativa"].includes(id):["aguardando","em_atendimento","encerrada"].includes(id))).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
         {lista.length ? <ul className="space-y-1">{lista.map(conversa => <li key={conversa.id}>
           <Button type="button" variant={atual?.id === conversa.id ? "secondary" : "ghost"}
@@ -271,6 +274,9 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
           {atual.assistente && <p className="text-sm">{atual.assistente} · {atual.empreendimento_nome}</p>}
           <p className="text-sm text-muted-foreground">{estados[atual.status]}{atual.responsavel && ` · ${atual.responsavel}`}</p>
           {atual.motivo && <p className="text-sm">{atual.motivo}</p>}
+          {atual.aviso_final && <p role="status" className="mt-2 rounded-md bg-muted p-2 text-sm">
+            {atual.aviso_final==="aceita"?"Despedida aceita pela Zenvia.":atual.aviso_final}
+          </p>}
         </header>
         {atual.negociacao && (
           <section aria-label="Resumo da renegociação" className="space-y-3 rounded-lg border border-primary/30 bg-muted/50 p-4 text-sm">

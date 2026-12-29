@@ -47,6 +47,7 @@ from zenvia_piloto import autorizar_previa
 app = FastAPI(dependencies=[Depends(proteger)])
 import bloqueios
 from controle_assistentes import router as assistentes_router
+import inatividade  # registra os prazos no painel de assistentes
 app.include_router(assistentes_router)
 app.include_router(bloqueios.router)
 app.include_router(equipe_router)

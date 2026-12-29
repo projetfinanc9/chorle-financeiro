@@ -771,10 +771,14 @@ def executar_agendamento(db, item: dict):
 
 
 @router.post("/agendamentos/processar", status_code=202, include_in_schema=False)
-def processar_agendamentos(tarefas: BackgroundTasks, chave: Annotated[str | None, Header(alias="X-Zenvia-Agendamento-Key")] = None):
+def processar_agendamentos(tarefas: BackgroundTasks, chave: Annotated[str | None, Header(alias="X-Zenvia-Agendamento-Key")] = None, inatividade: bool = False):
     esperada = os.getenv("ZENVIA_AGENDAMENTO_CHAVE", "")
     if not agendamento_habilitado() or not chave or not compare_digest(chave.encode(), esperada.encode()):
         raise HTTPException(401, "Executor de agendamentos não autorizado.")
+    if inatividade:
+        from inatividade import executar
+        tarefas.add_task(executar)
+        return {"inatividade": True}
     db = banco_agendamentos()
     try:
         itens = db.rpc("zenvia_reservar_agendamento", {}).execute().data

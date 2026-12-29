@@ -4,6 +4,7 @@ import { Bot, History, Power, RefreshCw, ShieldCheck } from "lucide-react";
 import { apiFetch, base } from "@/acesso";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { PrazosAtendimento } from "@/components/PrazosAtendimento";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
@@ -102,6 +103,7 @@ export default function Assistentes(){
           </div>
         </Card>)}
       </section>
+      <PrazosAtendimento/>
       <Card className="p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><History size={19}/> Histórico de alterações</h2>
         <p className="my-2 text-sm text-muted-foreground">{dados.historico.length?"Até 30 alterações recentes · Horário de Brasília":"Nenhuma alteração registrada."}</p>
         {dados.historico.map(h=><div key={h.revisao} className="flex flex-wrap justify-between gap-2 border-t py-3 text-sm">

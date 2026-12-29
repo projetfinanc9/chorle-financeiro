@@ -380,13 +380,26 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             return
         tabela = db.table(SESSOES)
         if sessao:
-            if datetime.fromisoformat(sessao["ocupado_ate"]) > agora:
-                return
-            revisao = sessao["revisao"] + 1
-            atualizada = tabela.update({"revisao": revisao, "ocupado_ate": (agora + timedelta(seconds=90)).isoformat()}).eq(
-                "id", chave
-            ).eq("revisao", sessao["revisao"]).execute().data
-            if not atualizada:
+            # Uma resposta pode chegar enquanto a Zenvia confirma o aviso.
+            # Releia a sessão após a reserva, inclusive se o aviso já a encerrou.
+            from time import sleep
+            for tentativa in range(26):
+                if datetime.fromisoformat(sessao["ocupado_ate"]) <= agora:
+                    revisao = sessao["revisao"] + 1
+                    atualizada = tabela.update({"revisao": revisao, "ocupado_ate": (agora + timedelta(seconds=90)).isoformat()}).eq(
+                        "id", chave
+                    ).eq("revisao", sessao["revisao"]).execute().data
+                    if atualizada:
+                        break
+                elif not sessao["estado"].get("enviando_aviso"):
+                    return
+                else:
+                    sleep(min(2, 0.25 * (tentativa+1)))
+                rows = tabela.select("estado,revisao,expira_em,ocupado_ate").eq("id", chave).limit(1).execute().data
+                if not rows:
+                    return
+                sessao, agora = rows[0], agora_utc()
+            else:
                 return
             expira = datetime.fromisoformat(sessao["expira_em"])
             estado = sessao["estado"] if expira > agora or sessao["estado"].get("atendimento") else {}
@@ -404,6 +417,8 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             from laura_atendimento import tratar_conversa
 
             novo = tratar_conversa(estado, remetente, telefone, evento, entrada, canal)
+            from inatividade import armar
+            armar(novo, agora_utc())
             conteudo = None
         elif canal["modo"] in ("laura58", "laura_multi"):
             novo, fala = conversar(estado, entrada, canal["ia"])

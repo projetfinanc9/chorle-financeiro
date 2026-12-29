@@ -19,7 +19,7 @@ from laura_canais import ASSISTENTES, VINCULOS_EMPREENDIMENTOS, identidade, pers
 from zenvia_piloto import autorizar_previa
 
 router = APIRouter(prefix="/laura/atendimentos", dependencies=[Depends(autorizar_previa)])
-Status = Literal["laura", "resolvida", "aguardando", "em_atendimento", "encerrada"]
+Status = Literal["inativa", "laura", "resolvida", "aguardando", "em_atendimento", "encerrada"]
 HUMANOS = {"aguardando", "em_atendimento"}
 
 
@@ -188,7 +188,7 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
 
     agora = agora_utc()
     atendimento = estado.get("atendimento")
-    if not atendimento or atendimento["status"] in {"resolvida", "encerrada"}:
+    if not atendimento or atendimento["status"] in {"resolvida", "encerrada", "inativa"}:
         estado = {"assunto": estado.get("assunto") if atendimento and atendimento["status"]=="resolvida" else "inicio"}
         atendimento = {"status": "laura", "responsavel": None, "motivo": None, "mensagens": [],
                        "remetente": remetente, "telefone": telefone, "empresa": canal["empresa"]}
@@ -315,10 +315,10 @@ def indicadores(request: Request, response: Response):
 def listar(response: Response, status: Status | None = None, pagina: int = Query(1, ge=1)):
     response.headers["Cache-Control"] = "no-store"
     tabela = banco()
-    if status in {"resolvida", "encerrada"}:
+    if status in {"resolvida", "encerrada", "inativa"}:
         from supabase_client import supabase
         tabela = supabase.table("laca_conversas_finalizadas")
-    campos = "id,estado" if status in {"resolvida", "encerrada"} else "id,estado,revisao"
+    campos = "id,estado" if status in {"resolvida", "encerrada", "inativa"} else "id,estado,revisao"
     consulta = tabela.select(campos).not_.is_("estado->atendimento", "null")
     if status:
         consulta = consulta.eq("estado->atendimento->>status", status)
@@ -354,6 +354,8 @@ def agir(identificador: str, acao: Acao, response: Response, request: Request):
     valor = operador if acao.tipo == "atribuir" else acao.valor.strip()
     if conversa["status"] not in HUMANOS:
         raise HTTPException(409, "A conversa não está aguardando atendimento humano.")
+    if acao.tipo == "encerrar" and (acao.revisao != linha["revisao"] or acao.chamado_id != conversa.get("chamado_id")):
+        raise HTTPException(409, "O atendimento mudou. Atualize a conversa antes de encerrar.")
     if acao.tipo == "atribuir" and not 1 <= len(valor) <= 254:
         raise HTTPException(422, "Informe o nome do responsável.")
     if acao.tipo in {"responder", "anexo"}:
@@ -385,14 +387,21 @@ def agir(identificador: str, acao: Acao, response: Response, request: Request):
                 or not pdf.rstrip().endswith(b"%%EOF") or b"startxref" not in pdf):
             raise HTTPException(422, "Selecione um PDF válido de até 5 MB.")
     revisao = linha["revisao"] + 1
-    reserva = tabela.update({"revisao": revisao, "ocupado_ate": (agora + timedelta(seconds=30)).isoformat()})
+    campos_reserva = {"revisao": revisao, "ocupado_ate": (agora + timedelta(seconds=45)).isoformat()}
+    if acao.tipo == "encerrar":
+        campos_reserva["estado"] = {**estado, "enviando_aviso": True}
+    reserva = tabela.update(campos_reserva)
     if not reserva.eq("id", identificador).eq("revisao", linha["revisao"]).lte("ocupado_ate", agora.isoformat()).execute().data:
         raise HTTPException(409, "A conversa mudou. Atualize e tente novamente.")
     if acao.tipo == "atribuir":
         conversa.setdefault("assumido_em", agora.isoformat())
         conversa.update(status="em_atendimento", responsavel=valor, atualizado_em=agora.isoformat())
     elif acao.tipo == "encerrar":
-        conversa.update(status="encerrada", atualizado_em=agora.isoformat())
+        from inatividade import encerrar_manual
+        conversa["aviso_final"] = encerrar_manual(conversa, agora)
+        conversa.update(status="encerrada", atualizado_em=agora_utc().isoformat())
+        estado = {"atendimento":conversa, "assunto":"inicio"}
+        linha["estado"] = estado
     else:
         aceita = False
         try:

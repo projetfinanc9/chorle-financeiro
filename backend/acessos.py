@@ -58,7 +58,7 @@ def areas(path, status):
     if path == CAIXA + "/configuracao":
         return {"chatbot", "atendimento"}
     if path == CAIXA:
-        if status == "resolvida":
+        if status in ("resolvida","inativa"):
             return {"chatbot"}
         if status in ("aguardando", "em_atendimento", "encerrada"):
             return {"atendimento"}
