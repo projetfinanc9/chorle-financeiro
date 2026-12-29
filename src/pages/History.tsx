@@ -1,5 +1,5 @@
 import {apiFinanceiro} from "@/ambiente";
-import { apiFetch } from "@/acesso";
+import { apiFetch, usePerfil } from "@/acesso";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -65,6 +65,8 @@ const HistoricoZenvia = () => {
   const [envios, setEnvios] = useState<EnvioZenvia[] | null>(null);
   const [pagina, setPagina] = useState(1);
   const [temProxima, setTemProxima] = useState(false);
+  const [total, setTotal] = useState<number>();
+  const [ultima, setUltima] = useState(1);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
@@ -124,6 +126,8 @@ const HistoricoZenvia = () => {
       const dados = await resposta.json();
       setEnvios(dados.historico);
       setTemProxima(dados.tem_proxima);
+      setTotal(dados.total);
+      setUltima(Math.ceil(dados.total / dados.por_pagina) || 1);
       setPagina(numeroPagina);
       setBuscaAtiva(termo);
       setEmpresas(dados.empresas ?? []);
@@ -139,6 +143,7 @@ const HistoricoZenvia = () => {
     <Card>
       <CardHeader>
         <CardTitle>Mensagens enviadas pela Zenvia</CardTitle>
+        {envios && total != null && <p className="text-sm text-muted-foreground">{total} envios encontrados</p>}
       </CardHeader>
       <CardContent className="space-y-4">
         {envios === null ? (
@@ -257,14 +262,16 @@ const HistoricoZenvia = () => {
               </Table>
             ) : <p className="text-sm text-muted-foreground">Nenhuma mensagem encontrada.</p>}
             {(pagina > 1 || temProxima) && (
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {pagina > 2 && <Button variant="outline" disabled={carregando} onClick={() => consultar(1)}>Primeira</Button>}
                 <Button variant="outline" disabled={carregando || pagina === 1} onClick={() => consultar(pagina - 1)}>
                   Anterior
                 </Button>
-                <span className="text-sm">Página {pagina}</span>
+                <span className="text-sm">Página {pagina} de {ultima}</span>
                 <Button variant="outline" disabled={carregando || !temProxima} onClick={() => consultar(pagina + 1)}>
                   Próxima
                 </Button>
+                {pagina < ultima - 1 && <Button variant="outline" disabled={carregando} onClick={() => consultar(ultima)}>Última</Button>}
               </div>
             )}
           </>
@@ -336,10 +343,66 @@ const HistoricoZenvia = () => {
   );
 };
 
+type Antiga = {
+  id: string; cliente: string; data: string; telefone: string; status: string;
+  mensagem: string; titulo_id: number; parcela_id: number; vencimento: string; valor: number;
+};
+
+function Arquivo() {
+  const [lista, definir] = useState<Antiga[]>();
+  const [busca, buscar] = useState("");
+  const [erro, falha] = useState(false);
+  const [ocupado, carregar] = useState(false);
+  const { pode } = usePerfil();
+  if (!pode("admin")) return null;
+  async function abrir() {
+    carregar(true);
+    falha(false);
+    try {
+      const r = await apiFetch(API_URL + "/cobranca-historico");
+      if (!r.ok) throw Error();
+      const dados = await r.json();
+      if (!Array.isArray(dados.historico)) throw Error();
+      definir(dados.historico);
+    } catch {
+      falha(true);
+    } finally {
+      carregar(false);
+    }
+  }
+  const filtro = busca.trim().toLowerCase();
+  const itens = lista?.filter(i => [i.cliente, i.telefone, i.titulo_id, i.mensagem]
+    .some(v => String(v ?? "").toLowerCase().includes(filtro)));
+  return <Card>
+    <CardHeader>
+      <CardTitle>Cobranças do sistema anterior</CardTitle>
+      <p className="text-sm text-muted-foreground">Arquivo para consulta. Os registros desta seção ficam fora dos indicadores da Zenvia.</p>
+    </CardHeader>
+    <CardContent className="space-y-3">
+      <Button variant="outline" disabled={ocupado} onClick={() => lista ? definir(undefined) : abrir()}>
+        {ocupado ? "Consultando…" : lista ? "Fechar arquivo" : "Consultar arquivo"}
+      </Button>
+      {erro && <p role="alert">Não foi possível abrir o arquivo. Tente novamente.</p>}
+      {lista && itens && <>
+        <Input aria-label="Buscar no arquivo" placeholder="Cliente, telefone, título ou mensagem" value={busca} onChange={e=>buscar(e.target.value)}/>
+        <p className="text-sm">{itens.length} de {lista.length} registros</p>
+        <div className="max-h-96 overflow-auto">
+          {itens.map(i => <details className="border-b py-3 text-sm" key={i.id}>
+            <summary className="cursor-pointer">{i.data && horarioEnvio.format(new Date(i.data))} · {i.cliente || "Cliente sem nome"} · {i.status}</summary>
+            <p className="my-2 text-muted-foreground">{i.telefone} · Título {i.titulo_id ?? "—"} · Parcela {i.parcela_id ?? "—"} · Vencimento {i.vencimento?.split("-").reverse().join("/") ?? "—"} · {i.valor != null && Number(i.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}</p>
+            <p className="whitespace-pre-wrap break-words">{i.mensagem || "Sem mensagem registrada"}</p>
+          </details>)}
+        </div>
+      </>}
+    </CardContent>
+  </Card>;
+}
+
 const History = () => (
   <div className="p-6 space-y-6">
     <h1 className="text-3xl font-bold">Histórico de Cobranças</h1>
     <HistoricoZenvia />
+    <Arquivo />
   </div>
 );
 

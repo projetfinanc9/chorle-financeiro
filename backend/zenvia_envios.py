@@ -183,12 +183,9 @@ def resumo_dashboard(response: Response, inicio: date | None = None, fim: date |
             "lote_id", count="exact"
         ).eq("status", "aceito").eq("aviso_status", "aceito"),
     }
-    desde = inicio_historico()
     totais = {}
     try:
         for indicador, consulta in consultas.items():
-            if desde:
-                consulta = consulta.gte("criado_em", desde.isoformat())
             if inicio:
                 consulta = consulta.gte("dia", inicio.isoformat())
             if fim:
@@ -202,19 +199,6 @@ def resumo_dashboard(response: Response, inicio: date | None = None, fim: date |
     return totais
 
 
-def inicio_historico() -> datetime | None:
-    desde = os.getenv("ZENVIA_HISTORICO_DESDE")
-    if not desde:
-        return None
-    try:
-        instante = datetime.fromisoformat(desde)
-        if instante.utcoffset() is not None:
-            return instante.astimezone(timezone.utc)
-    except ValueError:
-        pass
-    raise HTTPException(503, "O início do histórico de cobranças está inválido.")
-
-
 LIMITE_ATIVIDADE_POR_TIPO = 30
 
 
@@ -225,32 +209,25 @@ def atividade_dashboard(response: Response):
     agora = datetime.now(FUSO_COBRANCA)
     meia_noite = agora.replace(hour=0, minute=0, second=0, microsecond=0)
     fim_do_dia = meia_noite + timedelta(days=1)
-    desde = inicio_historico()
-    inicio_do_dia = max(meia_noite, desde) if desde else meia_noite
+    inicio_do_dia = meia_noite
 
     def envios_de_hoje():
         return db.table(TABELA).select("lote_id", count="exact").gte(
             "criado_em", inicio_do_dia.isoformat()
         ).lt("criado_em", fim_do_dia.isoformat()).limit(1)
 
-    def com_corte(consulta, campo):
-        return consulta.gte(campo, desde.isoformat()) if desde else consulta
-
     campos_envio = "lote_id,cliente_id,remetente,modelo,criado_por,agendado,dados_mensagem"
     try:
         tentativas = envios_de_hoje().execute().count
         aceitas = envios_de_hoje().eq("status", "aceito").execute().count
-        respostas_hoje = com_corte(
-            db.table("zenvia_respostas_manuais").select("id,zenvia_envios_manuais!inner(criado_em)", count="exact"),
-            "zenvia_envios_manuais.criado_em",
+        respostas_hoje = db.table("zenvia_respostas_manuais").select(
+            "id,zenvia_envios_manuais!inner(criado_em)", count="exact"
         ).gte("recebido_em", inicio_do_dia.isoformat()).lt("recebido_em", fim_do_dia.isoformat()).limit(1).execute().count
-        envios_recentes = com_corte(
-            db.table(TABELA).select(f"{campos_envio},status,criado_em"), "criado_em"
+        envios_recentes = db.table(TABELA).select(
+            f"{campos_envio},status,criado_em"
         ).order("criado_em", desc=True).order("lote_id").order("cliente_id").limit(LIMITE_ATIVIDADE_POR_TIPO).execute().data
-        respostas_recentes = com_corte(
-            db.table("zenvia_respostas_manuais").select(
-                f"id,texto,recebido_em,envio:zenvia_envios_manuais!inner({campos_envio},criado_em)"
-            ), "envio.criado_em",
+        respostas_recentes = db.table("zenvia_respostas_manuais").select(
+            f"id,texto,recebido_em,envio:zenvia_envios_manuais!inner({campos_envio},criado_em)"
         ).order("recebido_em", desc=True).order("id").limit(LIMITE_ATIVIDADE_POR_TIPO).execute().data
         agendamentos = db.table(AGENDAMENTOS).select(
             "id,agendado_em,quantidade,nome_modelo,centro_custo:lote->>centro_custo", count="exact"
@@ -317,13 +294,10 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
     try:
         consulta = supabase.table(TABELA).select(
             "lote_id,cliente_id,remetente,modelo,status,mensagem_id,criado_em,criado_por,agendado,dados_mensagem,"
-            "ultimas_respostas:zenvia_respostas_manuais(texto,recebido_em)"
+            "ultimas_respostas:zenvia_respostas_manuais(texto,recebido_em)", count="exact"
         ).eq("status", "aceito").limit(1, foreign_table="ultimas_respostas")
         # A ordem do relacionamento é independente da ordem da lista de envios.
         consulta.params = consulta.params.set("ultimas_respostas.order", "recebido_em.desc,id.desc")
-        desde = inicio_historico()
-        if desde:
-            consulta = consulta.gte("criado_em", desde.isoformat())
         if remetente_id:
             consulta = consulta.eq("remetente", remetente_id)
         if busca:
@@ -333,9 +307,10 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
             colunas = ("cliente_id", "dados_mensagem->>cliente", "dados_mensagem->>telefone",
                        "dados_mensagem->>texto", "dados_mensagem->>modelo")
             consulta = consulta.or_(",".join(f'{coluna}.ilike."%{literal}%"' for coluna in colunas))
-        registros = consulta.order("criado_em", desc=True).order("lote_id").order("cliente_id").range(
+        resultado = consulta.order("criado_em", desc=True).order("lote_id").order("cliente_id").range(
             inicio, inicio + tamanho
-        ).execute().data
+        ).execute()
+        registros = resultado.data
     except (APIError, requests.RequestException):
         raise HTTPException(503, "Não foi possível consultar o histórico de envios.") from None
 
@@ -354,6 +329,8 @@ def listar_historico(response: Response, pagina: int, busca: str, remetente_id: 
 
     return {
         "historico": registros[:tamanho],
+        "total": resultado.count,
+        "por_pagina": tamanho,
         "tem_proxima": len(registros) > tamanho,
         "empresas": [{"id": item.id, "nome": item.nome} for item in (catalogo.remetentes if catalogo else [])],
     }
