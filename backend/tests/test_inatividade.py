@@ -25,6 +25,23 @@ class Inatividade(TestCase):
         self.canal = self.enterContext(patch.object(bot,"configuracao",return_value={"empresa":12}))
         self.bloqueio = self.enterContext(patch("bloqueios.restrito",return_value=False))
 
+    def test_pedido_cliente(self):
+        self.chat.update(status="em_atendimento",responsavel="operador")
+        with patch.object(timer,"configuracao",return_value=self.cfg):
+            novo=caixa.tratar_conversa({"atendimento":self.chat},"canal","cliente","evento",
+                "Ok, pode finalizar esse atendimento.",{"empresa":12})
+        self.assertEqual(novo["atendimento"]["status"],"encerrada")
+        self.assertEqual(self.chat["encerrado_por"],"cliente")
+        self.assertEqual(len(self.chat["mensagens"]),2)
+        self.envio.assert_called_once()
+
+    def test_nao_encerrar_por_engano(self):
+        for frase in ("ok","obrigada","não pode finalizar","pode encerrar?",
+                      "pode fechar","pode fechar o acordo","pode encerrar, mas falta o boleto"):
+            self.assertFalse(caixa.pedido_encerramento(frase),frase)
+        for frase in ("Pode encerrar, obrigado!", "finalizar", "Feche o chamado por favor"):
+            self.assertTrue(caixa.pedido_encerramento(frase),frase)
+
     def processar(self,minutos):
         timer.processar(self.linha,self.cfg,self.agora+timedelta(minutes=minutos))
 

@@ -183,6 +183,17 @@ def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, 
     return novo
 
 
+def pedido_encerramento(entrada):
+    # A mensagem inteira precisa ser um pedido. Perguntas e ressalvas ficam com a equipe.
+    frase = " ".join(entrada.casefold().split()).rstrip(".!")
+    return bool(re.fullmatch(
+        r"(?:(?:ok|certo|obrigad[oa]|por favor)[,.!]* )*"
+        r"(?:pode(?:m)? |quero |gostaria de |já pode )?"
+        r"(?:encerrar|finalizar|encerre|finalize|(?:fechar|feche)(?= (?:o|esse|este|meu|a|essa|esta) ))"
+        r"(?: (?:o|esse|este|meu) (?:atendimento|chamado)| (?:a|essa|esta) conversa| por aqui)?"
+        r"(?:[,.!]* (?:por favor|obrigad[oa]|agradeço))*", frase))
+
+
 def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo=None):
     from zenvia_chatbot import agora_utc, configuracao, responder, texto
 
@@ -217,6 +228,11 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
         registrar(atendimento, "Cliente", "[Dados omitidos no piloto]" if privada else
                   entrada or "[Mensagem sem texto]", agora)
     if atendimento["status"] in HUMANOS:
+        if not arquivo and pedido_encerramento(entrada or ""):
+            from inatividade import encerrar_manual
+            atendimento["aviso_final"] = encerrar_manual(atendimento, agora)
+            atendimento.update(status="encerrada", encerrado_por="cliente", atualizado_em=agora.isoformat())
+            return {"atendimento": atendimento, "assunto": "inicio"}
         return {**estado, "atendimento": atendimento}
 
     doc = "" if audio else bloqueios.digitos(entrada)
