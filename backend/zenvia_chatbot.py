@@ -245,6 +245,7 @@ def listar_opcoes(cliente: int, canal: dict, acao: str) -> list[dict]:
                     vencimento = "vencimento indisponível"
                 opcoes[(identificador, id_parcela)] = {
                     "titulo": identificador, "parcela": id_parcela,
+                    **({"saldo": str(parcela["currentBalance"])} if canal.get("piloto_linguagem") else {}),
                     "rotulo": f"Título {identificador}, parcela {id_parcela} · {vencimento}",
                 }
     if not opcoes and acao == "1":

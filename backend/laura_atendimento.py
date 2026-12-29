@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 import requests
 
 import bloqueios
+import linguagem
 from laura_piloto import classificar, conversar
 import laura_negociacao
 from laura_canais import ASSISTENTES, VINCULOS_EMPREENDIMENTOS, identidade, personalizar
@@ -81,7 +82,17 @@ def _segunda_via(estado, entrada, canal, atendimento, agora):
         itens = "\n".join(f"{i}. {item['rotulo']}" for i, item in enumerate(opcoes, 1))
         return {**fluxo, "etapa": "escolha", "cliente": cliente, "opcoes": opcoes,
                 "contato": digest(chave, cliente, documento)}, texto(
-            "Qual boleto você quer receber? Responda com o número da lista.\n" + itens)
+            ("Qual boleto você quer receber? Diga, por exemplo, “a primeira”, “a mais antiga” ou o número da lista.\n"
+             if canal.get("piloto_linguagem") else "Qual boleto você quer receber? Responda com o número da lista.\n") + itens)
+    if etapa == "escolha" and canal.get("piloto_linguagem"):
+        entrada = linguagem.escolher(entrada, fluxo["opcoes"], agora)
+        if not entrada:
+            erros = fluxo.get("duvidas", 0) + 1
+            if erros >= 3:
+                raise ValueError("Opção inválida")
+            aviso = ("Preciso identificar uma única parcela. Qual número da lista você prefere?"
+                     if erros == 1 else "Envio um boleto por vez. Digite o número da opção ou ATENDENTE para falar com a equipe.")
+            return {**fluxo, "duvidas": erros}, texto(aviso)
     if etapa != "escolha" or not re.fullmatch(r"[1-9]|10", entrada):
         raise ValueError("Opção inválida")
     if int(entrada) > len(fluxo["opcoes"]):
@@ -268,8 +279,28 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
     assunto = classificar(entrada, anterior)
     normalizada = entrada.casefold()
     explicitamente_humano = bool(re.search(r"\b(atendente|humano|pessoa|falar com (?:o )?financeiro)\b", normalizada))
-    negociar = piloto_pdf and (fluxo or (not estado.get("segunda_via") and laura_negociacao.intencao(entrada)))
-    if piloto_pdf and not negociar and (estado.get("segunda_via") or (
+    linguagem_ativa = piloto_pdf and canal.get("piloto_linguagem")
+    resposta_local = None
+    encaminhar = None
+    iniciar_negociacao = False
+    if linguagem_ativa:
+        t = laura_negociacao.normalizar(entrada)
+        encaminhar = linguagem.prioridade(t)
+        if not encaminhar and assunto == "pagamento" and not linguagem.pagamento_negado(t):
+            encaminhar = "pagamento"
+        if not encaminhar and not etapa and not privada and t and assunto != "pausa":
+            assunto, resposta_local = linguagem.interpretar(entrada, anterior, canal["ia"])
+            if assunto in linguagem.MOTIVOS:
+                encaminhar = assunto
+            iniciar_negociacao = assunto == "negociacao"
+        elif etapa == "escolha":
+            iniciar_negociacao = bool(re.fullmatch(r"(?:nenhuma[, ]+)?(?:quero )?(?:re)?negociar", t))
+            if assunto == "negociacao" and not iniciar_negociacao:
+                assunto = "boleto"
+    negociar = piloto_pdf and not encaminhar and not resposta_local and (
+        fluxo or (iniciar_negociacao if linguagem_ativa else
+                  not estado.get("segunda_via") and laura_negociacao.intencao(entrada)))
+    if piloto_pdf and not encaminhar and not resposta_local and not negociar and (estado.get("segunda_via") or (
         not privada and (assunto == "boleto" or re.search(r"\b2[ªaº°]?\s*via\b", normalizada))
     )):
         return _atender_boleto(estado, atendimento, canal, entrada, evento, agora, explicitamente_humano, assunto)
@@ -277,7 +308,16 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
                "pagamento": "Conferência de pagamento"}
     atendimento.update(status="laura", responsavel=None, motivo=None)
     andamento = None
-    if negociar:
+    if encaminhar:
+        atendimento.update(status="aguardando", motivo=linguagem.MOTIVOS[encaminhar])
+        fala = {
+            "reclamacao": "Sinto muito pelo transtorno. Vou passar sua mensagem ao Financeiro para que a equipe confira o que aconteceu.",
+            "pagamento": "Obrigada por avisar. Vou pedir ao Financeiro que confira o pagamento.",
+            "restrito": "Essa solicitação precisa de análise da equipe. Vou encaminhá-la ao Financeiro.",
+        }.get(encaminhar, "Vou chamar a equipe do Financeiro para continuar com você.")
+    elif resposta_local:
+        fala = resposta_local
+    elif negociar:
         from httpx import HTTPError
         from postgrest.exceptions import APIError
         try:

@@ -68,6 +68,7 @@ def autorizado(numero, telefone):
         return None
     if modo in ("producao", "teste"):
         return {**dados, "modo": "laura_multi", "piloto_audio": modo == "teste",
+                "piloto_linguagem": modo == "teste" and os.getenv("LACA_LINGUAGEM", "1") == "1",
                 "ia": bool(os.getenv("LACA_LAURA_OPENAI_KEY"))}
     return None
 
