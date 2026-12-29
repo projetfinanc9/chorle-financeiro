@@ -67,6 +67,29 @@ def prioridade(t):
         return "pagamento"
 
 
+def apos_boleto(entrada, anterior):
+    if anterior not in ("apos_boleto", "ajuda_pdf"):
+        return None
+    t = " ".join(re.sub(r"[,!.]+", " ", normalizar(entrada)).split())
+    agradecimento = r"(?:muito )?(?:obrigad[oa]+|obg|valeu|vlw|brigad[oa]|agradeco)(?: mesmo)?"
+    fim = r"(?:ok+|okay|certo|recebi|consegui|nao(?: precisa)?|(?:e )?so isso|era so isso|nada mais|pode encerrar|pode finalizar)"
+    if "?" not in entrada and re.fullmatch(rf"(?:{fim}|{agradecimento})(?: (?:{fim}|{agradecimento}))*", t):
+        inicio = "Por nada!" if re.search(agradecimento, t) else "Tudo certo!"
+        return "despedida", inicio + " Tenha um excelente dia. Se precisar, é só me chamar! 😊"
+    if re.search(r"\b(?:nao (?:consigo|consegui|deu (?:pra|para)) (?:abrir|baixar)|nao abr(?:e|iu)|erro ao abrir|nao recebi)\b", t):
+        if anterior == "ajuda_pdf":
+            return "humano", None
+        return "ajuda_pdf", ("Se o arquivo apareceu, toque no PDF para baixar e tente abrir com um leitor de PDF. "
+                             "Se não apareceu ou ainda não abrir, quer que eu chame o Financeiro?")
+    if t in ("sim", "quero", "pode", "pode sim", "quero sim"):
+        if anterior == "ajuda_pdf":
+            return "humano", None
+        return "apos_boleto", "Claro! O que mais você precisa?"
+    if t in ("outro", "mais um", "quero outro", "preciso de outro", "manda outro", "outra via"):
+        return "boleto", None
+    return None
+
+
 def interpretar(entrada, anterior, ia):
     t = ' '.join(normalizar(entrada).split())
     urgente = prioridade(t)

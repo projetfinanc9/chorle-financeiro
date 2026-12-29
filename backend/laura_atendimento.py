@@ -192,6 +192,16 @@ def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, 
         atendimento.update(status="aguardando", motivo="Segunda via sem confirmação da Zenvia")
     elif conteudo["type"] == "file" and canal.get("piloto_linguagem"):
         novo["boleto_aceito"] = True
+        novo["assunto"] = "apos_boleto"
+        atendimento["status"] = "laura"
+        fala = "Prontinho! Enviei a segunda via do seu boleto. 😊 Posso ajudar em mais alguma coisa?"
+        try:
+            ok = configuracao(remetente, telefone) == canal and responder(
+                remetente, telefone, f"{evento}:apos-boleto", texto(fala))
+        except (requests.RequestException, HTTPException):
+            ok = False
+        registrar(atendimento, atendimento.get("assistente", "Laura"), fala, agora,
+                  "aceita" if ok else "sem confirmação")
     if atendimento["status"] == "aguardando":
         atendimento.update(chamado_id=str(uuid4()), transferido_em=agora.isoformat())
     return novo
@@ -307,7 +317,8 @@ def _conversa(estado, remetente, telefone, evento, entrada, canal, arquivo, memo
         consultar_anterior = memoria_ativa and not encaminhar and (estado.get("retorno") or (
             not etapa and not privada and assunto != "pausa" and memoria.pedido(entrada)))
         if not encaminhar and not consultar_anterior and not etapa and not privada and t and assunto != "pausa":
-            assunto, resposta_local = linguagem.interpretar(entrada, anterior, canal["ia"])
+            pos = linguagem.apos_boleto(entrada, anterior)
+            assunto, resposta_local = pos or linguagem.interpretar(entrada, anterior, canal["ia"])
             if assunto in linguagem.MOTIVOS:
                 encaminhar = assunto
             iniciar_negociacao = assunto == "negociacao"
@@ -384,8 +395,10 @@ def _conversa(estado, remetente, telefone, evento, entrada, canal, arquivo, memo
         registrar(atendimento, atendimento.get("assistente", "Laura"), fala, agora, "aceita" if aceita else "sem confirmação")
         if not aceita:
             atendimento.update(status="aguardando", motivo="Resposta da assistente sem confirmação")
-        elif assunto in {"vencidas", "a_vencer", "todas", "pausa"} and atendimento["status"] == "laura":
+        elif assunto in {"vencidas", "a_vencer", "todas", "pausa", "despedida"} and atendimento["status"] == "laura":
             atendimento["status"] = "resolvida"
+            if assunto == "despedida":
+                assunto = "inicio"
     if atendimento["status"] == "aguardando":
         atendimento.update(chamado_id=str(uuid4()), transferido_em=agora.isoformat())
     resultado = {"assunto": assunto, "atendimento": atendimento}
