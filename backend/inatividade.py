@@ -104,6 +104,8 @@ def processar(linha, cfg, agora):
         return
     # Consumir o agendamento na reserva evita reenviar após falha de rede.
     novo = {"atendimento": conversa, "assunto":"inicio"}
+    if estado.get("memoria"):
+        novo["memoria"] = estado["memoria"]
     if etapa == "avisar":
         novo = {k:v for k,v in estado.items() if k not in ("etapa_aviso","desde_aviso","espera_aviso")}
     chave = {"id":"eq."+str(linha["id"]), "revisao":f"eq.{linha['revisao']}"}
@@ -122,7 +124,7 @@ def processar(linha, cfg, agora):
     else:
         conversa.update(status="inativa", atualizado_em=fim.isoformat(), aviso_final=resultado,
                         motivo="Inatividade")
-        novo = {"atendimento":conversa,"assunto":"inicio"}
+        novo = {"atendimento":conversa,"assunto":"inicio", **({"memoria":estado["memoria"]} if estado.get("memoria") else {})}
     supa(SESSOES,"PATCH",params={**chave,"revisao":f"eq.{rev}"},
          json={"estado":novo,"ocupado_ate":fim.isoformat()})
 

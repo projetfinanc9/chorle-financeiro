@@ -31,6 +31,7 @@ type Conversa = {
   telefone: string;
   responsavel: string | null;
   motivo: string | null;
+  proposta_anterior?: { dia: string; proposta: string; data: string };
   negociacao?: {
     nome: string; empreendimento: string; consulta: string; parcelas: string[];
     total: string; proposta?: string; data?: string; confirmada?: boolean;
@@ -275,6 +276,14 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
           {atual.assistente && <p className="text-sm">{atual.assistente} · {atual.empreendimento_nome}</p>}
           <p className="text-sm text-muted-foreground">{estados[atual.status]}{atual.responsavel && ` · ${atual.responsavel}`}</p>
           {atual.motivo && <p className="text-sm">{atual.motivo}</p>}
+          {atual.proposta_anterior && (
+            <section className="my-2 rounded-lg border bg-muted p-3 text-sm break-words">
+              <h3 className="font-semibold">Proposta anterior de {atual.proposta_anterior.dia}</h3>
+              <p>{atual.proposta_anterior.proposta}</p>
+              <p>Primeiro pagamento informado pelo cliente — {atual.proposta_anterior.data}</p>
+              <p className="text-muted-foreground">Confira a decisão com o Financeiro antes de responder.</p>
+            </section>
+          )}
           {atual.aviso_final && <p role="status" className="mt-2 rounded-md bg-muted p-2 text-sm">
             {atual.aviso_final==="aceita"?"Despedida aceita pela Zenvia.":atual.aviso_final}
           </p>}

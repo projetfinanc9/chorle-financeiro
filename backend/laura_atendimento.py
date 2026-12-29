@@ -14,6 +14,7 @@ import requests
 
 import bloqueios
 import linguagem
+import memoria
 from laura_piloto import classificar, conversar
 import laura_negociacao
 from laura_canais import ASSISTENTES, VINCULOS_EMPREENDIMENTOS, identidade, personalizar
@@ -189,6 +190,8 @@ def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, 
     if not aceita:
         novo.pop("segunda_via", None)
         atendimento.update(status="aguardando", motivo="Segunda via sem confirmação da Zenvia")
+    elif conteudo["type"] == "file" and canal.get("piloto_linguagem"):
+        novo["boleto_aceito"] = True
     if atendimento["status"] == "aguardando":
         atendimento.update(chamado_id=str(uuid4()), transferido_em=agora.isoformat())
     return novo
@@ -206,6 +209,17 @@ def pedido_encerramento(entrada):
 
 
 def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo=None):
+    from zenvia_chatbot import agora_utc
+    ativo = (canal.get("piloto_linguagem") and canal.get("modo") == "laura_multi"
+             and os.getenv("LACA_LAURA_SEGUNDA_VIA") == "1" and os.getenv("LACA_MEMORIA", "1") == "1")
+    novo = _conversa(estado, remetente, telefone, evento, entrada, canal, arquivo, ativo)
+    if ativo:
+        memoria.registrar(estado, novo, canal, remetente, telefone, agora_utc())
+    novo.pop("boleto_aceito", None)
+    return novo
+
+
+def _conversa(estado, remetente, telefone, evento, entrada, canal, arquivo, memoria_ativa):
     from zenvia_chatbot import agora_utc, configuracao, responder, texto
 
     agora = agora_utc()
@@ -218,7 +232,7 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
     atendimento["ultima_entrada"] = agora.isoformat()
     audio = None
     legenda = entrada
-    etapa = (estado.get("negociacao") or estado.get("segunda_via") or {}).get("etapa")
+    etapa = "cpf" if estado.get("retorno") else (estado.get("negociacao") or estado.get("segunda_via") or {}).get("etapa")
     exigir_texto = etapa in {"cpf","documento","codigo","escolha","confirmar"}
     if arquivo:
         from audios import processar
@@ -227,7 +241,7 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
     piloto_pdf = canal.get("modo") == "laura_multi" and os.getenv("LACA_LAURA_SEGUNDA_VIA") == "1"
     privada = bool(estado.get("segunda_via")) or (piloto_pdf and len(re.sub(r"\D", "", entrada)) >= 6) or len(entrada) > 500 or re.search(r"@|sk-|(?:\d[ .()/-]*){6}|https?://", entrada, re.I)
     fluxo = estado.get("negociacao")
-    if fluxo and fluxo["etapa"] == "cpf":
+    if estado.get("retorno") or (fluxo and fluxo["etapa"] == "cpf"):
         privada = True
     if audio:
         rotulo = audio["texto"]
@@ -283,12 +297,16 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
     resposta_local = None
     encaminhar = None
     iniciar_negociacao = False
+    consultar_anterior = False
+    retorno = None
     if linguagem_ativa:
         t = laura_negociacao.normalizar(entrada)
         encaminhar = linguagem.prioridade(t)
         if not encaminhar and assunto == "pagamento" and not linguagem.pagamento_negado(t):
             encaminhar = "pagamento"
-        if not encaminhar and not etapa and not privada and t and assunto != "pausa":
+        consultar_anterior = memoria_ativa and not encaminhar and (estado.get("retorno") or (
+            not etapa and not privada and assunto != "pausa" and memoria.pedido(entrada)))
+        if not encaminhar and not consultar_anterior and not etapa and not privada and t and assunto != "pausa":
             assunto, resposta_local = linguagem.interpretar(entrada, anterior, canal["ia"])
             if assunto in linguagem.MOTIVOS:
                 encaminhar = assunto
@@ -300,7 +318,7 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
     negociar = piloto_pdf and not encaminhar and not resposta_local and (
         fluxo or (iniciar_negociacao if linguagem_ativa else
                   not estado.get("segunda_via") and laura_negociacao.intencao(entrada)))
-    if piloto_pdf and not encaminhar and not resposta_local and not negociar and (estado.get("segunda_via") or (
+    if piloto_pdf and not consultar_anterior and not encaminhar and not resposta_local and not negociar and (estado.get("segunda_via") or (
         not privada and (assunto == "boleto" or re.search(r"\b2[ªaº°]?\s*via\b", normalizada))
     )):
         return _atender_boleto(estado, atendimento, canal, entrada, evento, agora, explicitamente_humano, assunto)
@@ -315,6 +333,17 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
             "pagamento": "Obrigada por avisar. Vou pedir ao Financeiro que confira o pagamento.",
             "restrito": "Essa solicitação precisa de análise da equipe. Vou encaminhá-la ao Financeiro.",
         }.get(encaminhar, "Vou chamar a equipe do Financeiro para continuar com você.")
+    elif consultar_anterior:
+        from httpx import HTTPError
+        from postgrest.exceptions import APIError
+        assunto = "inicio"
+        try:
+            retorno, fala = memoria.retomar(estado, atendimento, entrada, canal, agora, _validar_canal)
+            if isinstance(retorno, str):
+                assunto, retorno = retorno, None
+        except (HTTPError, APIError, HTTPException, requests.RequestException, ValueError, TypeError, KeyError, OSError):
+            atendimento.update(status="aguardando", motivo="Retorno · falha na validação")
+            fala = "Não consegui consultar com segurança. Vou chamar a equipe do Financeiro."
     elif resposta_local:
         fala = resposta_local
     elif negociar:
@@ -360,6 +389,8 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo
     if atendimento["status"] == "aguardando":
         atendimento.update(chamado_id=str(uuid4()), transferido_em=agora.isoformat())
     resultado = {"assunto": assunto, "atendimento": atendimento}
+    if retorno and atendimento["status"] == "laura":
+        resultado["retorno"] = retorno
     if andamento and atendimento["status"] == "laura":
         resultado["negociacao"] = andamento
     return resultado
@@ -491,7 +522,7 @@ def agir(identificador: str, acao: Acao, response: Response, request: Request):
         from inatividade import encerrar_manual
         conversa["aviso_final"] = encerrar_manual(conversa, agora)
         conversa.update(status="encerrada", atualizado_em=agora_utc().isoformat())
-        estado = {"atendimento":conversa, "assunto":"inicio"}
+        estado = {"atendimento":conversa, "assunto":"inicio", **({"memoria":estado["memoria"]} if estado.get("memoria") else {})}
         linha["estado"] = estado
     else:
         aceita = False
