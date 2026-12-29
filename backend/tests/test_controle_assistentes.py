@@ -52,6 +52,21 @@ class Controle(unittest.TestCase):
         self.assertTrue(bot.configuracao(self.numero, self.piloto))
         self.assertIsNone(bot.configuracao(self.numero, self.cliente))
 
+    def test_adicional(self):
+        rota = "/assistentes/teste-adicional"
+        self.assertEqual(self.http.post(rota,json=dict(telefone="91912345678",revisao=0)).status_code,200)
+        self.assertNotIn("91912345678",str(self.rows))
+        for canal in ctrl.NUMEROS:
+            for tel in (self.piloto,"5591912345678","559112345678"):
+                self.assertTrue(bot.configuracao(canal,tel))
+            self.assertIsNone(bot.configuracao(canal,self.cliente))
+        self.assertEqual(self.mudar(53,"desativado"),200)
+        self.assertIsNone(bot.configuracao(self.numero,"5591912345678"))
+        self.assertTrue(bot.configuracao(self.outro,"5591912345678"))
+        self.assertEqual(self.http.post(rota,json=dict(telefone="",revisao=2)).status_code,200)
+        self.assertIsNone(bot.configuracao(self.outro,"5591912345678"))
+        self.assertTrue(bot.configuracao(self.outro,self.piloto))
+
     @patch("laura_atendimento._validar_canal")
     def test_isolamento_historico_e_parada(self, validar):
         self.assertEqual(self.mudar(), 200)
