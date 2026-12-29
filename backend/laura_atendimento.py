@@ -183,7 +183,7 @@ def _atender_boleto(estado, atendimento, canal, entrada, evento, agora, humano, 
     return novo
 
 
-def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
+def tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo=None):
     from zenvia_chatbot import agora_utc, configuracao, responder, texto
 
     agora = agora_utc()
@@ -194,22 +194,57 @@ def tratar_conversa(estado, remetente, telefone, evento, entrada, canal):
                        "remetente": remetente, "telefone": telefone, "empresa": canal["empresa"]}
     atendimento.update(identidade(canal, remetente))
     atendimento["ultima_entrada"] = agora.isoformat()
+    audio = None
+    legenda = entrada
+    etapa = (estado.get("negociacao") or estado.get("segunda_via") or {}).get("etapa")
+    exigir_texto = etapa in {"cpf","documento","codigo","escolha","confirmar"}
+    if arquivo:
+        from audios import processar
+        audio = processar(arquivo, permitir=not exigir_texto)
+        entrada = audio["fala"]
     piloto_pdf = canal.get("modo") == "laura_multi" and os.getenv("LACA_LAURA_SEGUNDA_VIA") == "1"
     privada = bool(estado.get("segunda_via")) or (piloto_pdf and len(re.sub(r"\D", "", entrada)) >= 6) or len(entrada) > 500 or re.search(r"@|sk-|(?:\d[ .()/-]*){6}|https?://", entrada, re.I)
     fluxo = estado.get("negociacao")
     if fluxo and fluxo["etapa"] == "cpf":
         privada = True
-    registrar(atendimento, "Cliente", "[Dados omitidos no piloto]" if privada else
-              entrada or "[Mensagem sem texto]", agora)
+    if audio:
+        rotulo = audio["texto"]
+        if legenda:
+            rotulo += "\nLegenda: " + ("[Dados omitidos]" if re.search(r"@|sk-|https?://|\d",legenda,re.I) else legenda[:500])
+        linha = registrar(atendimento, "Cliente", rotulo, agora)
+        linha["audio_id"] = audio["audio_id"]
+    else:
+        registrar(atendimento, "Cliente", "[Dados omitidos no piloto]" if privada else
+                  entrada or "[Mensagem sem texto]", agora)
     if atendimento["status"] in HUMANOS:
         return {**estado, "atendimento": atendimento}
 
-    doc = bloqueios.digitos(entrada)
+    doc = "" if audio else bloqueios.digitos(entrada)
     if bloqueios.restrito((fluxo or estado.get("segunda_via") or {}).get("cliente"), telefone,
                            doc if len(doc) in (11, 14) else None):
         atendimento.update(status="aguardando", motivo="Conferência pelo Financeiro",
                            chamado_id=str(uuid4()), transferido_em=agora.isoformat(), responsavel=None)
         return {"atendimento": atendimento, "assunto": "inicio"}
+
+    if audio and (exigir_texto or not entrada or legenda or privada):
+        manter = exigir_texto and bool(audio["audio_id"]) and not legenda
+        if manter:
+            pedido = {"cpf":"o CPF do titular","documento":"o CPF do titular",
+                      "codigo":"o código","escolha":"o número da parcela",
+                      "confirmar":"SIM, CORRIGIR ou CANCELAR"}[etapa]
+            fala = f"Recebi seu áudio. Para sua segurança, digite {pedido} por aqui. Se preferir, escreva ATENDENTE."
+        else:
+            fala = "Recebi seu áudio, mas preciso de ajuda para conferir a mensagem. Vou encaminhar ao Financeiro. Se puder, escreva também o seu pedido."
+        try:
+            ok = configuracao(remetente, telefone) == canal and responder(remetente, telefone, evento, texto(fala))
+        except requests.RequestException:
+            ok = False
+        registrar(atendimento,atendimento.get("assistente","Laura"),fala,agora,"aceita" if ok else "sem confirmação")
+        if manter and ok:
+            return {**estado,"atendimento":atendimento}
+        atendimento.update(status="aguardando", motivo="Áudio para conferência · confirmar dados por escrito",
+                           chamado_id=str(uuid4()), transferido_em=agora.isoformat(), responsavel=None)
+        return {"atendimento":atendimento,"assunto":"inicio"}
 
     anterior = estado.get("assunto", "inicio")
     if anterior == "pausa":

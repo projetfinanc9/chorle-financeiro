@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Paperclip, RefreshCw, Search } from "lucide-react";
+import { AudioCliente } from "@/components/AudioCliente";
 import { useEffect, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -43,7 +44,7 @@ interface RespostasZenvia {
   resposta_automatica: string | null;
   aviso_status: "processando" | "aceito" | "incerto" | "recusado" | null;
   aviso_em: string | null;
-  respostas: { id: string; texto: string | null; recebido_em: string }[];
+  respostas: { id: string; texto: string | null; recebido_em: string; audio_id?:string|null }[];
 }
 
 const statusAviso = {
@@ -312,6 +313,7 @@ const HistoricoZenvia = () => {
                 {respostas?.respostas.map((mensagem) => (
                   <div key={mensagem.id} className="rounded-md bg-muted p-3">
                     <p className="mb-1 text-xs text-muted-foreground">{horarioEnvio.format(new Date(mensagem.recebido_em))}</p>
+                    {mensagem.audio_id&&<AudioCliente key={mensagem.audio_id} id={mensagem.audio_id}/>}
                     <p className="whitespace-pre-wrap break-words">{mensagem.texto || "Mensagem sem texto."}</p>
                   </div>
                 ))}

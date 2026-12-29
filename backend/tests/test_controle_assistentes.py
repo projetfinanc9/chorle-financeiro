@@ -58,7 +58,7 @@ class Controle(unittest.TestCase):
         self.assertNotIn("91912345678",str(self.rows))
         for canal in ctrl.NUMEROS:
             for tel in (self.piloto,"5591912345678","559112345678"):
-                self.assertTrue(bot.configuracao(canal,tel))
+                self.assertTrue(bot.configuracao(canal,tel)["piloto_audio"])
             self.assertIsNone(bot.configuracao(canal,self.cliente))
         self.assertEqual(self.mudar(53,"desativado"),200)
         self.assertIsNone(bot.configuracao(self.numero,"5591912345678"))
@@ -71,7 +71,7 @@ class Controle(unittest.TestCase):
     def test_isolamento_historico_e_parada(self, validar):
         self.assertEqual(self.mudar(), 200)
         validar.assert_called_once()
-        self.assertTrue(bot.configuracao(self.numero, self.cliente))
+        self.assertFalse(bot.configuracao(self.numero, self.cliente)["piloto_audio"])
         self.assertIsNone(bot.configuracao(self.outro, self.cliente))
         self.assertEqual(self.mudar(0, "desativado"), 200)
         for n in ctrl.NUMEROS:

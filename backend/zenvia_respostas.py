@@ -16,9 +16,11 @@ import requests
 
 from zenvia_piloto import MESSAGES_URL, autorizar_previa
 import bloqueios
+import audios
 from zenvia_chatbot import encaminhar_chatbot
 
 router = APIRouter()
+router.include_router(audios.router)
 ENVIOS = "zenvia_envios_manuais"
 RESPOSTAS = "zenvia_respostas_manuais"
 logger = logging.getLogger(__name__)
@@ -154,7 +156,8 @@ def historico_respostas(lote_id: UUID, cliente_id: str, response: Response):
         ).eq("cliente_id", cliente_id).eq("status", "aceito").limit(1).execute().data
         if not envio:
             raise HTTPException(404, "Mensagem não encontrada.")
-        respostas = db.table(RESPOSTAS).select("id,texto,recebido_em").eq(
+        campos = "id,texto,recebido_em" + (",audio_id" if os.getenv("LACA_AUDIO_ATIVO")=="1" else "")
+        respostas = db.table(RESPOSTAS).select(campos).eq(
             "lote_id", str(lote_id)
         ).eq("cliente_id", cliente_id).order("recebido_em", desc=True).limit(50).execute().data
     except ErrosBanco:
@@ -213,11 +216,16 @@ def receber_resposta(evento: dict, tarefas: BackgroundTasks):
         and isinstance(item.get("text"), str) and item["text"].strip()
     ] if isinstance(conteudos, list) else []
     texto_recebido = "\n".join(textos)[:4000] or None
+    arquivo = audios.localizar(conteudos)
 
     db = banco()
     try:
-        if encaminhar_chatbot(db, tarefas, remetente, cliente, mensagem_id, instante, texto_recebido):
+        if encaminhar_chatbot(db, tarefas, remetente, cliente, mensagem_id, instante, texto_recebido, arquivo):
             return
+        gravar_audio = arquivo and audios.modo_audio()=="1" and os.getenv("LACA_AUDIO_HISTORICO")=="1"
+        if arquivo:
+            marcador = "[Áudio recebido]" if gravar_audio else "[Áudio recebido · processamento desativado]"
+            texto_recebido = (texto_recebido+"\n" if texto_recebido else "")+marcador
         busca = db.table(ENVIOS).select("lote_id,cliente_id,resposta_automatica,aviso_recebido_id").eq(
             "status", "aceito"
         ).eq("remetente", remetente).eq("dados_mensagem->>telefone", cliente).lte("criado_em", instante.isoformat())
@@ -234,6 +242,8 @@ def receber_resposta(evento: dict, tarefas: BackgroundTasks):
             {"id": mensagem_id, **vinculo, "recebido_em": instante.isoformat(), "texto": texto_recebido},
             on_conflict="id", ignore_duplicates=True,
         ).execute().data
+        if gravar_audio and recebidas:
+            tarefas.add_task(audios.registrar_resposta, db, mensagem_id, arquivo, texto_recebido)
         if (not envio["resposta_automatica"] or envio["aviso_recebido_id"]
                 or instante <= agora - timedelta(hours=24) or not webhook_configurado()):
             return

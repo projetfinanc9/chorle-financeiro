@@ -49,6 +49,8 @@ def supa(path, method="GET", token=None, append_only=False, devolver=False, **kw
 
 
 def areas(path, status):
+    if path == BASE + "/audios/{identificador}":
+        return {"historico","atendimento","chatbot"}
     if path in (BASE + "/dashboard", BASE + "/dashboard/atividade"):
         return {"inicio"}
     if path.startswith(BASE + "/historico"):

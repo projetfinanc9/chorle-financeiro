@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { AudioCliente } from "@/components/AudioCliente";
 
 const endpoint = `${apiFinanceiro}/zenvia/cobranca-manual/laura/atendimentos`;
 const estados = {
@@ -35,7 +36,7 @@ type Conversa = {
     total: string; proposta?: string; data?: string; confirmada?: boolean;
   };
   atualizado_em: string;
-  mensagens: { autor: string; texto: string; data: string; status?: string }[];
+  mensagens: { autor: string; texto: string; data: string; status?: string; audio_id?:string|null }[];
 };
 const horario = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo",
@@ -307,6 +308,7 @@ export default function CaixaLaura({modo="piloto"}:{modo?:"piloto"|"bot"|"humano
         <ol aria-label="Histórico da conversa" className="max-h-96 space-y-2 overflow-auto">
           {atual.mensagens.map((item, indice) => <li key={indice} className={item.autor==="Cliente"?"mr-auto max-w-[85%] rounded-xl bg-muted p-3":"ml-auto max-w-[85%] rounded-xl bg-accent p-3"}>
             <p className="text-xs text-muted-foreground">{item.autor} · {horario.format(new Date(item.data))}{item.status && ` · ${item.status}`}</p>
+            {item.audio_id&&<AudioCliente key={item.audio_id} id={item.audio_id}/>}
             <p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.texto}</p>
           </li>)}
         </ol>

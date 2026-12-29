@@ -67,7 +67,8 @@ def autorizado(numero, telefone):
     except HTTPException:
         return None
     if modo in ("producao", "teste"):
-        return {**dados, "modo": "laura_multi", "ia": bool(os.getenv("LACA_LAURA_OPENAI_KEY"))}
+        return {**dados, "modo": "laura_multi", "piloto_audio": modo == "teste",
+                "ia": bool(os.getenv("LACA_LAURA_OPENAI_KEY"))}
     return None
 
 

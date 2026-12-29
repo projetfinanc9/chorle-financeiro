@@ -371,7 +371,7 @@ def avancar(chave: str, estado: dict, entrada: str, telefone: str, canal: dict) 
 
 
 def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
-           evento: str, entrada: str, canal: dict):
+           evento: str, entrada: str, canal: dict, arquivo=None):
     agora = agora_utc()
     try:
         recebida = db.table(EVENTOS).upsert({"id": digest(evento)}, on_conflict="id",
@@ -383,7 +383,7 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
             # Uma resposta pode chegar enquanto a Zenvia confirma o aviso.
             # Releia a sessão após a reserva, inclusive se o aviso já a encerrou.
             from time import sleep
-            for tentativa in range(26):
+            for tentativa in range(51):
                 if datetime.fromisoformat(sessao["ocupado_ate"]) <= agora:
                     revisao = sessao["revisao"] + 1
                     atualizada = tabela.update({"revisao": revisao, "ocupado_ate": (agora + timedelta(seconds=90)).isoformat()}).eq(
@@ -391,7 +391,7 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
                     ).eq("revisao", sessao["revisao"]).execute().data
                     if atualizada:
                         break
-                elif not sessao["estado"].get("enviando_aviso"):
+                elif not sessao["estado"].get("enviando_aviso") and not canal.get("piloto_audio") and os.getenv("LACA_AUDIO_ATIVO")!="1":
                     return
                 else:
                     sleep(min(2, 0.25 * (tentativa+1)))
@@ -416,7 +416,7 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
         if caixa:
             from laura_atendimento import tratar_conversa
 
-            novo = tratar_conversa(estado, remetente, telefone, evento, entrada, canal)
+            novo = tratar_conversa(estado, remetente, telefone, evento, entrada, canal, arquivo)
             from inatividade import armar
             armar(novo, agora_utc())
             conteudo = None
@@ -442,7 +442,7 @@ def tratar(db, chave: str, sessao: dict | None, remetente: str, telefone: str,
 
 
 def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
-                       recebido_em: datetime, mensagem: str | None) -> bool:
+                       recebido_em: datetime, mensagem: str | None, arquivo=None) -> bool:
     canal = configuracao(remetente, telefone)
     somente_humano = canal is None and remetente in NUMEROS
     if somente_humano and os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1":
@@ -452,6 +452,13 @@ def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
     if canal is None:
         return False
     caixa = canal["modo"] in ("laura58", "laura_multi") and os.getenv("LACA_LAURA_CAIXA_ATIVA") == "1"
+    if arquivo:
+        from audios import modo_audio
+        if modo_audio() == "piloto" and not canal.get("piloto_audio"):
+            arquivo = None
+            if not caixa and not mensagem:
+                return False
+            mensagem = mensagem or "[Áudio recebido fora do piloto · processamento desativado]"
     if not mensagem and not caixa:
         return False
     entrada = (mensagem or "").strip()
@@ -473,5 +480,8 @@ def encaminhar_chatbot(db, tarefas, remetente: str, telefone: str, evento: str,
         from laura_atendimento import HUMANOS
         if not sessao or sessao["estado"].get("atendimento", {}).get("status") not in HUMANOS:
             return False
-    tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal)
+        if arquivo and os.getenv("LACA_AUDIO_HISTORICO") != "1":
+            arquivo = None
+            entrada = entrada or "[Áudio recebido fora do piloto · processamento desativado]"
+    tarefas.add_task(tratar, db, chave, sessao, remetente, telefone, evento, entrada, canal, arquivo)
     return True
